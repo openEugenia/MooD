@@ -15,9 +15,18 @@ import {
   descriptionStatus,
   readDescription,
 } from "./description.ts";
-import { MoodError } from "./errors.ts";
-import { findReferences, idOf, type NodeReference } from "./references.ts";
+import { AiError, MoodError } from "./errors.ts";
+import { idOf, listReferences, type NodeReference } from "./references.ts";
 import type { Repository } from "./repository.ts";
+import { answer, citedNotes, linkNotes } from "./search/answer.ts";
+import {
+  findContradictions,
+  findReferences,
+  type CompareOptions,
+  type Finding,
+} from "./search/compare.ts";
+import { embeddingStatus, rankByMeaning, readEmbedding } from "./search/embeddings.ts";
+import { searchedNodes, type SearchOptions, type SearchResult } from "./search/search.ts";
 import { MarkdownDocument } from "./text/document.ts";
 import { internalLinks, type ResolvedLink } from "./text/links.ts";
 import { firstParagraph, truncate } from "./text/markdown.ts";
@@ -102,6 +111,8 @@ export class Node {
    * that do not have this attribute, the order is the one of the folder names.
    */
   static order_by: string | undefined = undefined;
+  /** False for nodes that searches leave out, with everything they contain. */
+  static searched = true;
   static style: Style = {};
 
   static {
@@ -296,7 +307,7 @@ export class Node {
 
   /** The identifiers of other nodes in its attributes. */
   references(): NodeReference[] {
-    return findReferences(this.class.schema, this.#document.data);
+    return listReferences(this.class.schema, this.#document.data);
   }
 
   /** The relative links of its text. */
@@ -325,6 +336,44 @@ export class Node {
 
   get #file(): string {
     return this.#path === "" ? "index.md" : `${this.#path}/index.md`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Searching
+  // -------------------------------------------------------------------------
+
+  /** Markdown that searches compare with a query: what the node is, then its text. */
+  searched_text(): string {
+    return [this.title, this.tags.join(", "), this.full_text]
+      .filter((text) => text !== "")
+      .join("\n\n");
+  }
+
+  /**
+   * Searches the current tree of this node, or the `scope` that is given, by keywords, by meaning
+   * and by reading the tree. The most relevant nodes come first.
+   */
+  search(query: string, options: SearchOptions = {}): Promise<SearchResult[]> {
+    const scope = options.scope ?? { tree: () => this.current_tree() };
+    return this.attached().search(query, { ...options, scope });
+  }
+
+  /** Vector that stands for the meaning of the node, if `Repository.embed()` computed it. */
+  get embedding(): Promise<Float32Array | null> {
+    return readEmbedding(this).then((stored) => stored?.vector ?? null);
+  }
+
+  embedding_status(): Promise<DerivedStatus> {
+    return embeddingStatus(this, this.attached().embedder?.model);
+  }
+
+  /** The nodes of `scope` whose meaning is the closest, apart from its own branch. */
+  async close_nodes(scope: Scope, options: { limit?: number } = {}): Promise<Node[]> {
+    const own = await readEmbedding(this);
+    if (!own) return [];
+    const branch = new Set([...this.tree(), ...this.ancestors()]);
+    const others = searchedNodes(scope).filter((n) => !branch.has(n));
+    return (await rankByMeaning(own.model, own.vector, others)).slice(0, options.limit ?? 10);
   }
 
   // -------------------------------------------------------------------------
@@ -511,6 +560,19 @@ export class Node {
   // -------------------------------------------------------------------------
 
   /**
+   * Proposes the references of `scope` that back what this node says. Without a model, those that
+   * share the most with it.
+   */
+  find_references(scope: Scope, options: CompareOptions = {}): Promise<Finding[]> {
+    return findReferences(this.attached(), this, scope, options);
+  }
+
+  /** Finds the nodes of `scope` that contradict this one. */
+  find_contradictions(scope: Scope, options: CompareOptions = {}): Promise<Finding[]> {
+    return findContradictions(this.attached(), this, scope, options);
+  }
+
+  /**
    * Writes the description of the node beside it, with what tells later whether it is up to date.
    * Without a model, the description is returned but not kept.
    */
@@ -590,6 +652,41 @@ export class Message extends Node {
   /** The tree of the node being discussed, and the messages that lead to this one. */
   override current_tree(): Node[] {
     return [...(this.discussion?.about?.tree() ?? []), ...this.thread()];
+  }
+
+  /**
+   * Adds the answer of the AI to this message. It is based on the node being discussed and on what
+   * a search finds in its tree, or in the `scope` that is given. The nodes it relies on are linked
+   * in the text, and listed in `based_on`.
+   */
+  async answer(options: SearchOptions = {}): Promise<Message> {
+    const { ai } = this.attached();
+    if (!ai) throw new AiError("Answering a message needs a model.");
+    const { discussion } = this;
+    const about = discussion?.about;
+    const thread = this.thread();
+    // The model reads this discussion anyway: it cannot be its own source.
+    const own = new Set<Node>(discussion?.tree());
+    const scope = options.scope ?? { tree: () => about?.tree() ?? [] };
+    // "And its cycle?" only makes sense with the question before it.
+    const questions = thread.filter((m) => m.author === "user").slice(-2);
+    const results = await this.search(questions.map((m) => m.content).join("\n\n"), {
+      ...options,
+      scope: { tree: () => scope.tree().filter((n) => !own.has(n)) },
+    });
+    const notes = new Set([...(about ? [about] : []), ...results.map((r) => r.node)]);
+    const said = await answer(
+      ai,
+      thread.map((m) => ({ author: m.author, text: m.content })),
+      [...notes],
+    );
+    const reply = this.reply(said.text, { author: "ai", based_on: citedNotes(said) });
+    return reply.write(linkNotes(said, reply.path));
+  }
+
+  /** (Without a title of its own, its title is the beginning of its text.) */
+  override searched_text(): string {
+    return this.attributes.title ? super.searched_text() : this.full_text;
   }
 
   override rules(): string[] {

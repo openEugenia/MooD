@@ -20,7 +20,7 @@ tags: [mythology]
 
 Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-**Status:** this document is the specification of MooD, and its first two parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, and the [shared classes](#library-and-references), which index references and transcribe recordings. Search, the interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+**Status:** this document is the specification of MooD, and its first three parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, and the [search](#search), which finds nodes and answers questions from them. The interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
 
 MooD will become the library that [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on. Eugenia already applies many of these ideas in its own code, and it is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
@@ -46,7 +46,7 @@ classDiagram
 
         move(parent)
         discuss(message)
-        search(query, scope)
+        search(query, options)
         infer_title()
         infer_category(scope)
         infer_description()
@@ -57,6 +57,8 @@ classDiagram
     class Message{
         Role author
         Node[] based_on
+
+        answer(options)
     }
 
     Node <|-- Discussion
@@ -135,6 +137,14 @@ Search is hybrid. Users choose which kinds of search to run, alone or together:
 
 They make up for each other's weaknesses. Reading the tree misses a whole branch when a description leaves out a topic, whereas the other two reach a node wherever it is.
 
+When several searches run together, the first two give a common ranking, in which a node found by both comes first. The AI then judges the best of these nodes while it reads the tree, and what it keeps goes to the top of the results.
+
+- **Reading the tree costs requests to the AI**, one for every 50 nodes of each level that is opened. Their number is limited, to 12 by default.
+- **Searching by meaning needs an embedding for each node.** The app decides when to compute them, since their text is sent to a model. A node without an embedding is not found by meaning.
+- **A class can stay out of searches.** In Eugenia, a flashcard repeats the knowledge item that contains it, and the answers of a quiz may be wrong.
+
+An answer to a message uses the same search. The AI only receives the nodes that were found, and the program turns the ones it cites into links and lists them in `based_on`. If none of them holds the answer, the AI has to say so.
+
 ### What the AI may read
 
 **By default, the AI reads the current tree: the node a method is called on, and everything below it.** In a discussion, this is the tree of the node being discussed, plus the messages that lead to the current one.
@@ -191,7 +201,7 @@ export class Author extends Node {
 }
 ```
 
-`children` lists the classes of the nodes it can contain, and their subclasses are accepted too. An attribute that refers to another node uses `idOf`, as in `references: z.array(idOf(Reference))`, so that validation can check that the node exists and has the right class. `order_by` names the attribute that orders the nodes of the class among their siblings. Without it, they follow the order of their folder names.
+`children` lists the classes of the nodes it can contain, and their subclasses are accepted too. An attribute that refers to another node uses `idOf`, as in `references: z.array(idOf(Reference))`, so that validation can check that the node exists and has the right class. `order_by` names the attribute that orders the nodes of the class among their siblings. Without it, they follow the order of their folder names. `searched = false` leaves the nodes of the class out of searches, with everything they contain.
 
 **Classes are installed as packages when the app is built, and are never loaded from a repository.** An app such as Eugenia opens anyone's repository and holds access tokens and AI keys, which code found in a repository could steal. People who write their own classes therefore deploy their own app.
 
@@ -206,11 +216,11 @@ A method is either a computation or a request to an AI:
 | | Run by | Examples |
 |---|---|---|
 | Computation | the program, always with the same result | `move`, finding backlinks, validation |
-| Request to an AI | a model chosen by the user | `infer_title`, `infer_category`, `infer_description`, `find_contradictions` |
+| Request to an AI | a model chosen by the user | `infer_title`, `infer_category`, `infer_description`, `find_references`, `find_contradictions`, `answer` |
 
 By convention, `infer_*` works out the value of an attribute, and `find_*` looks for other nodes.
 
-A request to an AI has a **prompt**, an **output format** that the program checks before using the answer, and a **fallback** for when no model is available. Transcribing a recording is the exception: nothing can replace the model, so the method reports an error without one.
+A request to an AI has a **prompt**, an **output format** that the program checks before using the answer, and a **fallback** for when no model is available. Three requests have no fallback, and report an error without a model: transcribing a recording, answering a message, and looking for contradictions, where an empty result would wrongly mean that there are none.
 
 What a method may write depends on what it produces. A derived attribute can be saved directly, since it can be computed again. New content is only **proposed**: the user decides whether to add it.
 
@@ -239,16 +249,18 @@ console.log(repository.changes); // What save() is about to write
 await repository.save();
 ```
 
-The models are given when the repository is opened. MooD contains no code for a particular provider: the app gives two small objects, one that answers prompts and one that transcribes recordings. `askModel` and `askTranscription` stand for the calls to the provider that the user has chosen:
+The models are given when the repository is opened. MooD contains no code for a particular provider: the app gives up to three small objects, which answer prompts, compute embeddings and transcribe recordings. `askModel`, `askEmbeddings` and `askTranscription` stand for the calls to the provider that the user has chosen:
 
 ```ts
 import { Recording, Reference, Repository, type DerivedStatus } from "@openeugenia/mood";
 import { folder } from "@openeugenia/mood/fs";
-import { askModel, askTranscription } from "./provider.ts";
+import { askEmbeddings, askModel, askTranscription } from "./provider.ts";
 
 const repository = await Repository.open(folder("path/to/repository"), {
   // Returns a value that follows `schema`, a JSON Schema
   ai: { model: "a-model", generate: ({ prompt, schema }) => askModel(prompt, schema) },
+  // Returns a vector for each text
+  embedder: { model: "an-embedding-model", embed: (texts) => askEmbeddings(texts) },
   // Returns the text of an audio or video file
   transcriber: { model: "another-model", transcribe: ({ name, bytes }) => askTranscription(name, bytes) },
 });
@@ -261,7 +273,30 @@ for (const recording of repository.find(Recording))
 for (const reference of repository.find(Reference))
   if (isToDo(await reference.tree_index_status())) await reference.make_tree_index();
 
+await repository.embed(); // Only the embeddings that are missing or stale
 await repository.save();
+```
+
+Once the repository is open, any node can be searched, and any message answered:
+
+```ts
+import { Library, type Repository } from "@openeugenia/mood";
+
+export async function ask(repository: Repository) {
+  // Every search whose model is given, in the whole repository
+  for (const { node, found_by } of await repository.search("the origins of Lilith"))
+    console.log(node.title, node.path, found_by);
+
+  for (const library of repository.find(Library)) {
+    // The searches and the scope can be chosen
+    await library.search("Lilith", { kinds: ["keywords"], limit: 5 });
+
+    // By default, the answer comes from the tree of the node being discussed
+    const question = library.discuss("Where does Lilith come from?");
+    const answer = await question.answer({ scope: repository });
+    console.log(answer.content, answer.attributes.based_on);
+  }
+}
 ```
 
 - **Changes stay in memory until `save()`**, which only writes the files that differ. It keeps the order of the keys, the comments, and the keys that the class does not know. Nothing is written if one of these files was changed by another program in the meantime.
@@ -280,6 +315,24 @@ pnpm test
 pnpm typecheck
 pnpm build
 ```
+
+### Benchmark
+
+The benchmark compares the searches, alone and together, on [25 questions](benchmark/questions.yaml) about [an imaginary island](benchmark/corpus.md). Since the island does not exist, a model cannot answer from what it already knows. For each combination, the report gives the share of the right nodes that were found, the share of right answers, and the number of tokens that the models read.
+
+```sh
+pnpm benchmark
+```
+
+Without a model, only the search by keywords runs. It finds 61% of the nodes: all of them when the question uses the words of the notes, a third when it uses other words, and none when it is in another language. The other searches have not been measured with a real model yet.
+
+To measure them, give a model behind an API compatible with the one of OpenAI (Mistral, Ollama, vLLM and others). The whole benchmark sends several hundred requests.
+
+```sh
+MOOD_API_URL=http://localhost:11434/v1 MOOD_MODEL=… MOOD_EMBEDDING_MODEL=… pnpm benchmark
+```
+
+The key of an online service goes in `MOOD_API_KEY`. The same measures can be run on another repository, with other questions, by calling `runBenchmark` from `@openeugenia/mood/benchmark`.
 
 ## Files and git
 
@@ -636,7 +689,7 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 
 1. **Core library** (done): `Node`, `Discussion` and `Message`, with reading, writing and validating Markdown files.
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
-3. **Search**: the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
+3. **Search** (done, except for the measures with a model): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface**: the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.
 6. **Imports** between repositories.

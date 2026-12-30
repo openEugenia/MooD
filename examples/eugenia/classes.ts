@@ -8,6 +8,8 @@ import { Discussion, idOf, Node, Reference, type NodeClass } from "@openeugenia/
 /** A question and its answer, to test the knowledge item that contains it. */
 export class Flashcard extends Node {
   static override type = "flashcard";
+  /** It repeats the knowledge item that contains it. */
+  static override searched = false;
   static override children: NodeClass[] = [];
 
   get question(): string {
@@ -51,6 +53,8 @@ export class Category extends Node {
 /** A discussion in which Eugenia asks the questions of flashcards. */
 export class Quiz extends Discussion {
   static override type = "quiz";
+  /** The answers of the user may be wrong. */
+  static override searched = false;
   static override schema = Discussion.schema.extend({
     asks: z.array(idOf(Flashcard)).min(1),
   });

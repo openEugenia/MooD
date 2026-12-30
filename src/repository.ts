@@ -2,9 +2,9 @@
  * A repository: the tree of nodes made by the folders of a `FileStore`. Changes stay in memory
  * until `save()`, which writes only what differs.
  */
-import type { AiProvider, Transcriber } from "./ai.ts";
+import type { AiProvider, Embedder, Transcriber } from "./ai.ts";
 import { installClasses } from "./classes.ts";
-import { ConflictError, MoodError } from "./errors.ts";
+import { AiError, ConflictError, MoodError } from "./errors.ts";
 import {
   attributeIssues,
   Discussion,
@@ -18,6 +18,8 @@ import {
   type Placement,
   type Scope,
 } from "./node.ts";
+import { embedNodes, type EmbedOptions } from "./search/embeddings.ts";
+import { search, searchedNodes, type SearchOptions, type SearchResult } from "./search/search.ts";
 import type { FileChange, FileStore } from "./store.ts";
 import { MarkdownDocument } from "./text/document.ts";
 import {
@@ -48,6 +50,8 @@ export interface RepositoryOptions {
   classes?: readonly NodeClass[];
   /** Model chosen by the user. Without it, the fallbacks answer. */
   ai?: AiProvider;
+  /** Model that computes embeddings, to search by meaning. */
+  embedder?: Embedder;
   /** Model that transcribes recordings, chosen by the user too. */
   transcriber?: Transcriber;
   /** Clock, for tests. */
@@ -77,6 +81,7 @@ export class Repository implements Scope {
   /** Installed classes, by type. */
   readonly classes: ReadonlyMap<string, NodeClass>;
   readonly ai: AiProvider | undefined;
+  readonly embedder: Embedder | undefined;
   readonly transcriber: Transcriber | undefined;
   readonly now: () => Date;
 
@@ -92,6 +97,7 @@ export class Repository implements Scope {
     this.#store = store;
     this.classes = installClasses(options.classes ?? []);
     this.ai = options.ai;
+    this.embedder = options.embedder;
     this.transcriber = options.transcriber;
     this.now = options.now ?? (() => new Date());
   }
@@ -245,6 +251,24 @@ export class Repository implements Scope {
   }
 
   // -------------------------------------------------------------------------
+  // Searching
+  // -------------------------------------------------------------------------
+
+  /** Searches the whole repository, or the `scope` that is given. */
+  search(query: string, options: SearchOptions = {}): Promise<SearchResult[]> {
+    return search(this, query, { ...options, scope: options.scope ?? this });
+  }
+
+  /**
+   * Computes the embeddings that are missing or stale, to search by meaning, and returns their
+   * number. Those already computed are kept if a request fails.
+   */
+  async embed(options: EmbedOptions & { scope?: Scope } = {}): Promise<number> {
+    if (!this.embedder) throw new AiError("Computing embeddings needs a model.");
+    return embedNodes(this, this.embedder, searchedNodes(options.scope ?? this), options);
+  }
+
+  // -------------------------------------------------------------------------
   // Changing
   // -------------------------------------------------------------------------
 
@@ -337,7 +361,7 @@ export class Repository implements Scope {
     );
   }
 
-  /** Writes a Markdown file that is not a node, such as a derived attribute; `null` deletes it. */
+  /** Writes a text file that is not a node, such as a derived attribute; `null` deletes it. */
   write(path: string, text: string | null): void {
     if (isNodeFile(path)) throw new MoodError("A node is changed with its own methods.");
     if (text === null) this.#files.delete(path);
@@ -387,7 +411,11 @@ export class Repository implements Scope {
     const files = new Map<string, Entry>();
     for (const [path, entry] of this.#files) {
       const next = map(path) ?? path;
-      if (!("text" in entry) || (next === path && !mentions(entry.text, from))) {
+      if (
+        !("text" in entry) ||
+        !isMarkdown(path) ||
+        (next === path && !mentions(entry.text, from))
+      ) {
         files.set(next, entry);
         continue;
       }
@@ -407,7 +435,7 @@ export class Repository implements Scope {
   /** Rewrites the links of the files that mention a folder. */
   #rewriteLinks(folder: string, rewrite: (text: string, path: string) => string): void {
     for (const [path, entry] of this.#files) {
-      if (!("text" in entry) || !mentions(entry.text, folder)) continue;
+      if (!("text" in entry) || !isMarkdown(path) || !mentions(entry.text, folder)) continue;
       const text = this.#rewrite(path, entry.text, (t) => rewrite(t, path));
       if (text !== entry.text) this.#files.set(path, { text });
     }

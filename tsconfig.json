@@ -17,8 +17,9 @@
     "allowImportingTsExtensions": true,
     "paths": {
       "@openeugenia/mood": ["./src/index.ts"],
-      "@openeugenia/mood/fs": ["./src/fs.ts"]
+      "@openeugenia/mood/fs": ["./src/fs.ts"],
+      "@openeugenia/mood/benchmark": ["./src/benchmark.ts"]
     }
   },
-  "include": ["src", "test", "examples"]
+  "include": ["src", "test", "examples", "benchmark"]
 }

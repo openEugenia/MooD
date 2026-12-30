@@ -28,6 +28,12 @@ export class Section extends Node {
     order: z.int().positive().optional(),
   });
   declare attributes: z.infer<typeof Section.schema>;
+
+  /** “Origins” says little without the title of its reference. */
+  override searched_text(): string {
+    const place = this.ancestors().slice(-2);
+    return [place.map((n) => n.title).join(" › "), super.searched_text()].join("\n\n");
+  }
 }
 
 /** A document that nodes can cite. Its `kind` is enough when a subclass would add nothing. */

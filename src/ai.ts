@@ -85,6 +85,30 @@ export async function transcribe(
   return text;
 }
 
+/** A model chosen by the user that turns texts into vectors, to compare their meanings. */
+export interface Embedder {
+  /** Name of the model, stored with the embeddings: two models cannot be compared. */
+  readonly model: string;
+  /** Returns the vector of each text, in the same order. */
+  embed(texts: string[]): Promise<number[][]>;
+}
+
+export async function embedTexts(embedder: Embedder, texts: string[]): Promise<number[][]> {
+  let vectors: number[][];
+  try {
+    vectors = await embedder.embed(texts);
+  } catch (cause) {
+    throw failure(embedder.model, cause);
+  }
+  const isVector = (v: unknown): boolean =>
+    Array.isArray(v) && v.length > 0 && v.every((x) => Number.isFinite(x));
+  if (!Array.isArray(vectors) || vectors.length !== texts.length || !vectors.every(isVector))
+    throw new AiError(`${embedder.model} did not return a vector for each text.`, {
+      reason: "format",
+    });
+  return vectors;
+}
+
 function failure(model: string, cause: unknown): AiError {
   const message = cause instanceof Error ? cause.message : String(cause);
   const reason = cause instanceof AiError ? cause.reason : "failed";

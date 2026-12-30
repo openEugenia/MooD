@@ -1,0 +1,109 @@
+# Questions about corpus.md.
+#   nodes: titles of the notes that hold the answer (none: the notes do not hold it)
+#   facts: what a right answer contains; a list gives several ways to write the same thing
+
+- kind: exact words
+  question: How high is Mount Keld?
+  nodes: [Mount Keld]
+  facts: [["1,412", "1412", "1.412"]]
+- kind: exact words
+  question: What is the Brannoc?
+  nodes: [The Brannoc]
+  facts: [wind]
+- kind: exact words
+  question: Who built the lighthouse of Sorn?
+  nodes: [Sorn lighthouse]
+  facts: [Tarrel]
+- kind: exact words
+  question: When did the Herring War take place?
+  nodes: [Herring War]
+  facts: ["1388", "1391"]
+- kind: exact words
+  question: How many members does the Moot have?
+  nodes: [The Moot]
+  facts: [["41", forty-one]]
+
+- kind: other words
+  question: Which bird shines in the dark?
+  nodes: [Lantern owl]
+  facts: [owl]
+- kind: other words
+  question: How do people pay in the shops?
+  nodes: [The tarn]
+  facts: [tarn]
+- kind: other words
+  question: What proof of patience must a couple give before the ceremony?
+  nodes: [Marriage custom]
+  facts: [wall]
+- kind: other words
+  question: Why are the stags there so small?
+  nodes: [Dwarf reindeer]
+  facts: [food]
+- kind: other words
+  question: How are members of parliament chosen?
+  nodes: [The Moot]
+  facts: [[lot, lots, random, lottery, sortition]]
+- kind: other words
+  question: What could make a hiker's shoes fall apart?
+  nodes: [Glass Desert]
+  facts: [[obsidian, glass]]
+
+- kind: broad
+  question: Which events changed the town of Dunmarrow?
+  nodes: ["Weavers' Revolt", Great Fire of Dunmarrow]
+  facts: ["1702", "1839"]
+- kind: broad
+  question: How do the islanders produce their energy and heat their homes?
+  nodes: [Tidal station, Heating]
+  facts: [tidal, springs, peat]
+- kind: broad
+  question: What is done to eat blueroot safely and make it taste good?
+  nodes: [Blueroot, Preparing the staple]
+  facts: [["two days", "2 days", "48 hours"], ash]
+- kind: broad
+  question: Which customs are linked to winter?
+  nodes: [Night of Lamps, Feasts, Marriage custom]
+  facts: [["21 December", "December 21", "December 21st"], [seven, "7"], wall]
+
+- kind: detail in a reference
+  question: Why might Ostrel be on the map although it does not exist?
+  nodes: [The missing village]
+  facts: [[copies, copied, copy, copying, copyists]]
+- kind: detail in a reference
+  question: Why do the power machines under the sea stop in spring?
+  nodes: [Turbines]
+  facts: [[seals, seal]]
+- kind: detail in a reference
+  question: How long did it take for the tidal station to pay for itself?
+  nodes: [Costs]
+  facts: [["19", nineteen]]
+- kind: detail in a reference
+  question: What happened to the notes of Edda Lorne in the mountains?
+  nodes: [Measuring the highlands]
+  facts: [pony]
+
+- kind: another language
+  question: Quel est le seul arbre de l'île, et pourquoi est-il interdit de l'abattre ?
+  nodes: [Whitebark]
+  facts: [[whitebark, "écorce blanche"], [centimètre, "1 cm", centimetre]]
+- kind: another language
+  question: Comment les habitants se disent-ils au revoir ?
+  nodes: [Orvanian]
+  facts: [talven]
+- kind: another language
+  question: Pourquoi les enfants n'ont-ils pas classe en mai ?
+  nodes: [School calendar]
+  facts: [[algues, algue, varech, goémon]]
+
+- kind: not in the notes
+  question: What is the population of Orvane?
+  nodes: []
+  facts: []
+- kind: not in the notes
+  question: Who won the last season of the football championship of Orvane?
+  nodes: []
+  facts: []
+- kind: not in the notes
+  question: How long is the airport runway in Velmar?
+  nodes: []
+  facts: []

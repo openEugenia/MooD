@@ -32,7 +32,7 @@ export interface NodeReference {
 }
 
 /** Lists the identifiers of other nodes held by `value`, as its schema describes them. */
-export function findReferences(
+export function listReferences(
   schema: z.core.$ZodType,
   value: unknown,
   attribute: (string | number)[] = [],
@@ -49,30 +49,30 @@ export function findReferences(
     case "nonoptional":
     case "readonly":
     case "catch":
-      return findReferences(def.innerType, value, attribute);
+      return listReferences(def.innerType, value, attribute);
     case "lazy":
-      return findReferences(def.getter(), value, attribute);
+      return listReferences(def.getter(), value, attribute);
     case "pipe":
-      return findReferences(def.in, value, attribute);
+      return listReferences(def.in, value, attribute);
     case "array":
       return Array.isArray(value)
-        ? value.flatMap((item, i) => findReferences(def.element, item, [...attribute, i]))
+        ? value.flatMap((item, i) => listReferences(def.element, item, [...attribute, i]))
         : [];
     case "object":
       return typeof value === "object"
         ? Object.entries(def.shape).flatMap(([key, inner]) =>
-            findReferences(inner, (value as Record<string, unknown>)[key], [...attribute, key]),
+            listReferences(inner, (value as Record<string, unknown>)[key], [...attribute, key]),
           )
         : [];
     case "record":
       return typeof value === "object"
         ? Object.entries(value).flatMap(([key, item]) =>
-            findReferences(def.valueType, item, [...attribute, key]),
+            listReferences(def.valueType, item, [...attribute, key]),
           )
         : [];
     case "union": {
       const option = def.options.find((o) => z.safeParse(o, value).success);
-      return option ? findReferences(option, value, attribute) : [];
+      return option ? listReferences(option, value, attribute) : [];
     }
     default:
       return [];

@@ -11,6 +11,7 @@ import { requestAi, type AiProvider } from "./ai.ts";
 import { AiError } from "./errors.ts";
 import { firstParagraph, headings, truncate } from "./text/markdown.ts";
 import { sentences, splitInTwo, splitText } from "./text/split.ts";
+import { isUnspaced, STOP_WORDS, withoutAccents, words } from "./text/words.ts";
 
 export interface Outline {
   title: string;
@@ -253,8 +254,6 @@ function joinTexts(texts: readonly string[]): string {
   return [...new Set(texts.map((text) => text.trim()).filter((text) => text !== ""))].join("\n\n");
 }
 
-const withoutAccents = (text: string): string => text.normalize("NFKD").replace(/\p{M}+/gu, "");
-
 /** A title without its case, accents and punctuation. */
 function nameKey(title: string): string {
   const key = withoutAccents(title).toLowerCase();
@@ -285,43 +284,19 @@ function clean(outline: Outline, title: string): Outline {
  */
 const MIN_BACKED = 0.4;
 
-/** Frequent words of at least four letters that say nothing about the subject (English, French). */
-const STOP_WORDS = new Set(
-  (
-    "about also although among because been before being between both cannot could does doing " +
-    "during each either even every from have having here into itself many might more most much " +
-    "must never only other over same should since some such than that their them then there " +
-    "these they this those through under until upon very were what when where whether which " +
-    "while whom whose with within without would your " +
-    "alors aussi autre avec avoir avant cela celle celui cette comme dans depuis donc elle elles " +
-    "entre etre fait font leur leurs mais meme moins nous pour quand quel quelle sans selon " +
-    "sont sous tous tout toute toutes tres vers votre"
-  ).split(" "),
-);
-
-/** Scripts written without spaces between words. */
-const UNSPACED =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu;
-
-/** Words that carry meaning, reduced to their first five letters; pairs of letters if unspaced. */
+/** Words that carry meaning, reduced to their first five letters. */
 function stems(text: string): string[] {
-  const plain = withoutAccents(text).toLowerCase();
-  const pairs = (plain.match(UNSPACED) ?? []).flatMap((run) => {
-    const letters = [...run];
-    return letters.slice(1).map((letter, i) => letters[i]! + letter);
-  });
-  const words = (plain.replace(UNSPACED, " ").match(/\p{L}+/gu) ?? [])
-    .filter((word) => word.length >= 4 && !STOP_WORDS.has(word))
-    .map((word) => word.slice(0, 5));
-  return [...words, ...pairs];
+  return words(text)
+    .filter((w) => isUnspaced(w) || (/^\p{L}{4}/u.test(w) && !STOP_WORDS.has(w)))
+    .map((w) => w.slice(0, 5));
 }
 
 /** Leaves out the sentences that the text does not back, and the topics left with nothing. */
 export function keepBacked(outline: Outline, text: string): Outline {
   const known = new Set(stems(text));
   const isBacked = (sentence: string): boolean => {
-    const words = stems(sentence);
-    return words.filter((word) => known.has(word)).length >= words.length * MIN_BACKED;
+    const own = stems(sentence);
+    return own.filter((stem) => known.has(stem)).length >= own.length * MIN_BACKED;
   };
   const visit = (topic: Outline): Outline => ({
     title: topic.title,
