@@ -2,7 +2,7 @@
  * A repository: the tree of nodes made by the folders of a `FileStore`. Changes stay in memory
  * until `save()`, which writes only what differs.
  */
-import type { AiProvider } from "./ai.ts";
+import type { AiProvider, Transcriber } from "./ai.ts";
 import { installClasses } from "./classes.ts";
 import { ConflictError, MoodError } from "./errors.ts";
 import {
@@ -13,7 +13,6 @@ import {
   Node,
   place,
   rewriteBody,
-  timestamp,
   type NewAttributes,
   type NodeClass,
   type Placement,
@@ -27,8 +26,17 @@ import {
   rewriteLinksForMove,
   unlinkTargets,
 } from "./text/links.ts";
-import { basename, dirname, isReservedName, isUnder, joinPath, rebase } from "./text/paths.ts";
+import {
+  basename,
+  DERIVED_FOLDER,
+  dirname,
+  isReservedName,
+  isUnder,
+  joinPath,
+  rebase,
+} from "./text/paths.ts";
 import { slugify } from "./text/slug.ts";
+import { timestamp } from "./text/time.ts";
 import { ulid } from "./text/ulid.ts";
 import { validateRepository, type Problem } from "./validate.ts";
 
@@ -40,6 +48,8 @@ export interface RepositoryOptions {
   classes?: readonly NodeClass[];
   /** Model chosen by the user. Without it, the fallbacks answer. */
   ai?: AiProvider;
+  /** Model that transcribes recordings, chosen by the user too. */
+  transcriber?: Transcriber;
   /** Clock, for tests. */
   now?: () => Date;
 }
@@ -67,6 +77,7 @@ export class Repository implements Scope {
   /** Installed classes, by type. */
   readonly classes: ReadonlyMap<string, NodeClass>;
   readonly ai: AiProvider | undefined;
+  readonly transcriber: Transcriber | undefined;
   readonly now: () => Date;
 
   readonly #store: FileStore;
@@ -81,6 +92,7 @@ export class Repository implements Scope {
     this.#store = store;
     this.classes = installClasses(options.classes ?? []);
     this.ai = options.ai;
+    this.transcriber = options.transcriber;
     this.now = options.now ?? (() => new Date());
   }
 
@@ -139,6 +151,8 @@ export class Repository implements Scope {
       if (siblings) siblings.push(node);
       else children.set(parent, [node]);
     }
+    for (const siblings of children.values())
+      if (siblings.some((n) => n.class.order_by)) siblings.sort(compareOrders);
     this.#structure = { parents, children, byId, all };
     return this.#structure;
   }
@@ -202,6 +216,15 @@ export class Repository implements Scope {
   read(path: string): string | undefined {
     const entry = this.#files.get(path);
     return entry && "text" in entry ? entry.text : undefined;
+  }
+
+  /** Content of a file of any kind, or `undefined` if there is none at this path. */
+  async readBytes(path: string): Promise<Uint8Array | undefined> {
+    const entry = this.#files.get(path);
+    if (!entry) return undefined;
+    return "text" in entry
+      ? new TextEncoder().encode(entry.text)
+      : this.#store.readBytes(entry.origin);
   }
 
   /** Checks every node: attributes, places, references, links and rules. */
@@ -314,10 +337,11 @@ export class Repository implements Scope {
     );
   }
 
-  /** Writes a Markdown file that is not a node, such as a derived attribute. */
-  write(path: string, text: string): void {
+  /** Writes a Markdown file that is not a node, such as a derived attribute; `null` deletes it. */
+  write(path: string, text: string | null): void {
     if (isNodeFile(path)) throw new MoodError("A node is changed with its own methods.");
-    this.#files.set(path, { text });
+    if (text === null) this.#files.delete(path);
+    else this.#files.set(path, { text });
   }
 
   /** Keeps the current state of a node, to be saved. */
@@ -336,7 +360,7 @@ export class Repository implements Scope {
   /** Folder where a node is put: the one of its parent, or a folder that only groups nodes. */
   #destination(parent: Node | null, folder = ""): string {
     const names = folder.split("/").filter((name) => name !== "");
-    if (names.some(isReservedName) || folder.includes("\\"))
+    if (names.some((n) => isReservedName(n) && n !== DERIVED_FOLDER) || folder.includes("\\"))
       throw new MoodError(`“${folder}” cannot be used as a folder of nodes.`);
     const dir = joinPath(parent?.path ?? "", ...names);
     const container = this.#nodes.get(dir) ?? this.#container(dir);
@@ -482,9 +506,24 @@ export class Repository implements Scope {
   }
 }
 
-/** True for the `index.md` of a node: no folder on its path has a reserved name. */
+/**
+ * True for the `index.md` of a node: no folder on its path has a reserved name, except the one of
+ * the derived nodes. The `index.md` of that folder itself is their summary, not a node.
+ */
 function isNodeFile(path: string): boolean {
-  return basename(path) === INDEX && !path.split("/").some(isReservedName);
+  if (basename(path) !== INDEX) return false;
+  const folders = dirname(path).split("/");
+  return (
+    folders.at(-1) !== DERIVED_FOLDER &&
+    !folders.some((name) => isReservedName(name) && name !== DERIVED_FOLDER)
+  );
+}
+
+/** Order of two siblings: by the attribute that their class gives, then as they were. */
+function compareOrders(a: Node, b: Node): number {
+  const [left, right] = [a, b].map((n) => n.class.order_by && n.frontmatter[n.class.order_by]);
+  if (left == null || right == null) return Number(left == null) - Number(right == null);
+  return natural.compare(String(left), String(right));
 }
 
 function comparePaths(a: string, b: string): number {

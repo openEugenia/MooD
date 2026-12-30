@@ -7,12 +7,13 @@
  */
 import { z } from "zod";
 import { askAi, type AiCall } from "./ai.ts";
+import { writeDerived, type DerivedStatus } from "./derived.ts";
 import {
   describedText,
+  descriptionFile,
+  descriptionSources,
   descriptionStatus,
   readDescription,
-  writeDescription,
-  type DescriptionStatus,
 } from "./description.ts";
 import { MoodError } from "./errors.ts";
 import { findReferences, idOf, type NodeReference } from "./references.ts";
@@ -22,6 +23,7 @@ import { internalLinks, type ResolvedLink } from "./text/links.ts";
 import { firstParagraph, truncate } from "./text/markdown.ts";
 import { basename } from "./text/paths.ts";
 import { humanize, slugify, uniqueName } from "./text/slug.ts";
+import { timestamp } from "./text/time.ts";
 import { ulid } from "./text/ulid.ts";
 
 export type Visibility = "public" | "private";
@@ -95,6 +97,11 @@ export class Node {
   static children: NodeClass[] = [Node];
   /** What the description sums up: the content of the node, or the nodes it contains. */
   static described_from: "content" | "children" = "content";
+  /**
+   * Attribute that orders the nodes of this class among their siblings. Without it, or for those
+   * that do not have this attribute, the order is the one of the folder names.
+   */
+  static order_by: string | undefined = undefined;
   static style: Style = {};
 
   static {
@@ -210,6 +217,11 @@ export class Node {
     return this.#document.content;
   }
 
+  /** What an AI reads of this node: its content, and what a class derives from elsewhere. */
+  get full_text(): string {
+    return this.content;
+  }
+
   /** The whole frontmatter, including the keys that the class does not know. */
   get frontmatter(): Readonly<Record<string, unknown>> {
     return this.#document.data;
@@ -234,7 +246,7 @@ export class Node {
   /** What the node is about, in a few sentences: written by `describe()`, or else its beginning. */
   get description(): string {
     const stored = this.#repository && readDescription(this.#repository, this);
-    return stored ? stored.text : truncate(firstParagraph(this.content), DESCRIPTION_LENGTH);
+    return stored ? stored.text : truncate(firstParagraph(this.full_text), DESCRIPTION_LENGTH);
   }
 
   // -------------------------------------------------------------------------
@@ -363,7 +375,7 @@ export class Node {
 
   /** Puts the node, and all it contains, in another one. The links to them follow. */
   move(parent: Node, placement: Placement = {}): this {
-    this.#attached().move(this, parent, placement);
+    this.attached().move(this, parent, placement);
     return this;
   }
 
@@ -378,7 +390,7 @@ export class Node {
         `“${this.title}” contains ${contained} node(s): pass { recursive: true } to delete them too.`,
       );
     }
-    this.#attached().remove(this);
+    this.attached().remove(this);
   }
 
   /** Creates a node inside this one. */
@@ -387,12 +399,12 @@ export class Node {
     attributes: NewAttributes<C>,
     options: Placement & { content?: string } = {},
   ): InstanceType<C> {
-    return this.#attached().create(type, attributes, { ...options, parent: this });
+    return this.attached().create(type, attributes, { ...options, parent: this });
   }
 
   /** Starts a discussion about this node, and returns its first message. */
   discuss(message: string, options: { title?: string; author?: Role } = {}): Message {
-    const repository = this.#attached();
+    const repository = this.attached();
     if (this.id === "") throw new MoodError("A node needs an identifier to be discussed.");
     const title = options.title ?? truncate(firstParagraph(message) || message, 60);
     const discussion = repository.create(
@@ -408,7 +420,8 @@ export class Node {
     return this.#document.toString();
   }
 
-  #attached(): Repository {
+  /** The repository of the node, for a method that needs one. */
+  protected attached(): Repository {
     if (!this.#repository) throw new MoodError("This node is not in a repository.");
     return this.#repository;
   }
@@ -441,9 +454,9 @@ export class Node {
   /** Proposes a title for the content. */
   infer_title(): Promise<string> {
     return this.ai({
-      prompt: `Give a title of at most ten words to this text, in the language of the text.\n\n<text>\n${this.content}\n</text>`,
+      prompt: `Give a title of at most ten words to this text, in the language of the text.\n\n<text>\n${this.full_text}\n</text>`,
       output: z.string().trim().min(1).max(120),
-      fallback: () => truncate(firstParagraph(this.content), 80) || this.title,
+      fallback: () => truncate(firstParagraph(this.full_text), 80) || this.title,
     });
   }
 
@@ -454,12 +467,12 @@ export class Node {
     return this.ai({
       prompt: [
         `Describe “${this.title}” in at most three sentences, in the language of the text. Only say what is written below.`,
-        `<text>\n${this.content}\n</text>`,
+        `<text>\n${this.full_text}\n</text>`,
         ...(contained ? [`<contains>\n${contained}\n</contains>`] : []),
       ].join("\n\n"),
       output: z.string().trim().min(1).max(1200),
       fallback: () =>
-        truncate(firstParagraph(this.content), DESCRIPTION_LENGTH) ||
+        truncate(firstParagraph(this.full_text), DESCRIPTION_LENGTH) ||
         children.map((c) => c.title).join(", "),
     });
   }
@@ -484,7 +497,7 @@ export class Node {
     const id = await this.ai({
       prompt: [
         "Choose the most precise place for this text, and answer with its identifier. Answer null if none is suitable.",
-        `<text>\n# ${this.title}\n\n${this.content}\n</text>`,
+        `<text>\n# ${this.title}\n\n${this.full_text}\n</text>`,
         `<places>\n${list}\n</places>`,
       ].join("\n\n"),
       output: z.enum([first, ...others]).nullable(),
@@ -502,15 +515,19 @@ export class Node {
    * Without a model, the description is returned but not kept.
    */
   async describe(): Promise<string> {
-    const repository = this.#attached();
+    const repository = this.attached();
+    // Before the request: a change made while the model answers has to make the result stale.
+    const made_from = await descriptionSources(repository, this);
     const text = await this.infer_description();
-    if (repository.ai) await writeDescription(repository, this, text, repository.ai.model);
+    const model = repository.ai?.model;
+    if (model)
+      writeDerived(repository, descriptionFile(this), { type: "summary", text, model, made_from });
     return text;
   }
 
   /** Whether the stored description is up to date. */
-  description_status(): Promise<DescriptionStatus> {
-    return descriptionStatus(this.#attached(), this);
+  description_status(): Promise<DerivedStatus> {
+    return descriptionStatus(this.attached(), this);
   }
 
   /** Text that a description is made from: when it changes, the description is stale. */
@@ -609,11 +626,6 @@ export class Discussion extends Node {
   override current_tree(): Node[] {
     return this.about?.tree() ?? [];
   }
-}
-
-/** ISO 8601, in UTC and to the second. */
-export function timestamp(date: Date): string {
-  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
 export function attributeIssues(error: z.ZodError): AttributeIssue[] {

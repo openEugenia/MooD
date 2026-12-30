@@ -6,8 +6,8 @@ function utf8(content: string): Uint8Array {
   return encoder.encode(content);
 }
 
-export async function gitBlobSha(content: string): Promise<string> {
-  const bytes = utf8(content);
+export async function gitBlobSha(content: string | Uint8Array): Promise<string> {
+  const bytes = typeof content === "string" ? utf8(content) : content;
   const header = utf8(`blob ${bytes.byteLength}\0`);
   const buffer = new Uint8Array(header.byteLength + bytes.byteLength);
   buffer.set(header, 0);

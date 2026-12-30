@@ -43,6 +43,7 @@ export function folder(root: string): FileStore {
       return files;
     },
     read: (path) => readFile(absolute(path), "utf8"),
+    readBytes: (path) => readFile(absolute(path)),
     async write(path, text) {
       const file = absolute(path);
       await mkdir(dirname(file), { recursive: true });

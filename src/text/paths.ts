@@ -58,6 +58,9 @@ export function rebase(path: string, fromDir: string, toDir: string): string {
   return joinPath(toDir, rest);
 }
 
+/** Folder of the nodes that a program derives from the one that contains it. */
+export const DERIVED_FOLDER = "_index";
+
 /** True if a file or folder name is reserved (`_x`, `.x`): it is never a node. */
 export function isReservedName(name: string): boolean {
   return name.startsWith("_") || name.startsWith(".");

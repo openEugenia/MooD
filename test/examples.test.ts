@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { Message, Repository } from "@openeugenia/mood";
+import { Message, Reference, Repository } from "@openeugenia/mood";
 import { folder } from "@openeugenia/mood/fs";
 import { Author } from "../examples/author/classes.ts";
 import { Category, classes, Flashcard, Knowledge, Quiz } from "../examples/eugenia/classes.ts";
@@ -50,6 +50,19 @@ describe("Eugenia", () => {
     expect(repository.changes).toEqual([]);
     expect(repository.roots.map((n) => n.title)).toEqual(["Library", "Demo wiki"]);
     expect(repository.find(Category)).toHaveLength(4);
+  });
+
+  it("has an index that is up to date, in the order of the reference", async () => {
+    const repository = await open();
+    const reference = repository.find(Reference).find((r) => r.sections.length > 0)!;
+    expect(await reference.tree_index_status()).toBe("current");
+    expect(reference.description).toMatch(/^This article explains/);
+    expect(reference.sections.map((s) => s.title)).toEqual([
+      "A point, not a body",
+      "Mean and true Black Moon",
+      "A slow cycle",
+      "The name",
+    ]);
   });
 
   it("reads flashcards, references and backlinks", async () => {

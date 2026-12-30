@@ -2,7 +2,10 @@
 export interface FileStore {
   /** Every file of the repository, except those of git itself. */
   list(): Promise<string[]>;
+  /** Text of a file. */
   read(path: string): Promise<string>;
+  /** Content of a file of any kind. */
+  readBytes(path: string): Promise<Uint8Array>;
   /** Creates or replaces a text file, and its folders. */
   write(path: string, text: string): Promise<void>;
   /** Moves a file of any kind. */
@@ -16,7 +19,7 @@ export type FileChange =
   | { op: "move"; from: string; to: string }
   | { op: "delete"; path: string };
 
-/** A repository in memory, for tests and previews. */
+/** A repository of text files in memory, for tests and previews. */
 export function memoryStore(files: Record<string, string> = {}): FileStore & {
   readonly files: ReadonlyMap<string, string>;
 } {
@@ -30,6 +33,7 @@ export function memoryStore(files: Record<string, string> = {}): FileStore & {
     files: map,
     list: async () => [...map.keys()],
     read: async (path) => read(path),
+    readBytes: async (path) => new TextEncoder().encode(read(path)),
     write: async (path, text) => void map.set(path, text),
     move: async (from, to) => {
       map.set(to, read(from));

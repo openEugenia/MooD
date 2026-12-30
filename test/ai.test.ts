@@ -1,13 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  AiError,
-  Library,
-  Node,
-  type AiProvider,
-  type AiRequest,
-  type NodeClass,
-} from "../src/index.ts";
-import { file, open } from "./helpers.ts";
+import { AiError, Library, Node, type NodeClass } from "../src/index.ts";
+import { fake, file, open } from "./helpers.ts";
 
 class Item extends Node {
   static override type = "item";
@@ -26,19 +19,6 @@ const files = {
   "w/h/index.md": file({ id: "h", type: "category", title: "History" }),
   "l/index.md": file({ id: "l", type: "library", title: "Library" }),
 };
-
-/** A model that answers what it is told to, and remembers what it was asked. */
-function fake(answer: (request: AiRequest) => unknown): AiProvider & { asked: AiRequest[] } {
-  const asked: AiRequest[] = [];
-  return {
-    model: "fake-1",
-    asked,
-    generate: async (request) => {
-      asked.push(request);
-      return answer(request);
-    },
-  };
-}
 
 const classes = [Category, Item];
 

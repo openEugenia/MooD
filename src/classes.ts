@@ -1,6 +1,6 @@
 /** The classes installed in a repository. */
 import { MoodError } from "./errors.ts";
-import { Book, Library, Recording, Reference } from "./library.ts";
+import { Book, Library, Recording, Reference, Section } from "./library.ts";
 import { Discussion, Message, Node, type NodeClass } from "./node.ts";
 
 const BUILT_IN: readonly NodeClass[] = [
@@ -9,6 +9,7 @@ const BUILT_IN: readonly NodeClass[] = [
   Message,
   Library,
   Reference,
+  Section,
   Book,
   Recording,
 ];

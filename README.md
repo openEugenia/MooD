@@ -20,7 +20,7 @@ tags: [mythology]
 
 Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-**Status:** this document is the specification of MooD, and its first part is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository. Search, the interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+**Status:** this document is the specification of MooD, and its first two parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, and the [shared classes](#library-and-references), which index references and transcribe recordings. Search, the interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
 
 MooD will become the library that [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on. Eugenia already applies many of these ideas in its own code, and it is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
@@ -191,7 +191,7 @@ export class Author extends Node {
 }
 ```
 
-`children` lists the classes of the nodes it can contain, and their subclasses are accepted too. An attribute that refers to another node uses `idOf`, as in `references: z.array(idOf(Reference))`, so that validation can check that the node exists and has the right class.
+`children` lists the classes of the nodes it can contain, and their subclasses are accepted too. An attribute that refers to another node uses `idOf`, as in `references: z.array(idOf(Reference))`, so that validation can check that the node exists and has the right class. `order_by` names the attribute that orders the nodes of the class among their siblings. Without it, they follow the order of their folder names.
 
 **Classes are installed as packages when the app is built, and are never loaded from a repository.** An app such as Eugenia opens anyone's repository and holds access tokens and AI keys, which code found in a repository could steal. People who write their own classes therefore deploy their own app.
 
@@ -210,7 +210,7 @@ A method is either a computation or a request to an AI:
 
 By convention, `infer_*` works out the value of an attribute, and `find_*` looks for other nodes.
 
-A request to an AI has a **prompt**, an **output format** that the program checks before using the answer, and a **fallback** for when no model is available.
+A request to an AI has a **prompt**, an **output format** that the program checks before using the answer, and a **fallback** for when no model is available. Transcribing a recording is the exception: nothing can replace the model, so the method reports an error without one.
 
 What a method may write depends on what it produces. A derived attribute can be saved directly, since it can be computed again. New content is only **proposed**: the user decides whether to add it.
 
@@ -239,10 +239,35 @@ console.log(repository.changes); // What save() is about to write
 await repository.save();
 ```
 
+The models are given when the repository is opened. MooD contains no code for a particular provider: the app gives two small objects, one that answers prompts and one that transcribes recordings. `askModel` and `askTranscription` stand for the calls to the provider that the user has chosen:
+
+```ts
+import { Recording, Reference, Repository, type DerivedStatus } from "@openeugenia/mood";
+import { folder } from "@openeugenia/mood/fs";
+import { askModel, askTranscription } from "./provider.ts";
+
+const repository = await Repository.open(folder("path/to/repository"), {
+  // Returns a value that follows `schema`, a JSON Schema
+  ai: { model: "a-model", generate: ({ prompt, schema }) => askModel(prompt, schema) },
+  // Returns the text of an audio or video file
+  transcriber: { model: "another-model", transcribe: ({ name, bytes }) => askTranscription(name, bytes) },
+});
+
+const isToDo = (status: DerivedStatus) => status === "missing" || status === "stale";
+
+for (const recording of repository.find(Recording))
+  if (isToDo(await recording.transcription_status())) await recording.build_transcription();
+
+for (const reference of repository.find(Reference))
+  if (isToDo(await reference.tree_index_status())) await reference.make_tree_index();
+
+await repository.save();
+```
+
 - **Changes stay in memory until `save()`**, which only writes the files that differ. It keeps the order of the keys, the comments, and the keys that the class does not know. Nothing is written if one of these files was changed by another program in the meantime.
 - **`save()` writes files, and does not commit them.** The user or the app decides when to commit.
 - **The main package does not depend on Node.js**, so it also works in a browser. `folder()` reads a folder on disk; another kind of storage only has to implement the `FileStore` interface.
-- **The app provides the AI model**, as the `ai` option of `Repository.open`. Without a model, the fallbacks answer. If a model fails or breaks the output format, the method throws an error instead of using the fallback.
+- **Without a model, the fallbacks answer.** If a model fails or breaks the output format, the method throws an error instead of using the fallback.
 - **Attributes and methods of nodes are in snake_case**, like the keys of the frontmatter and the `/` commands. The rest of the library is in camelCase.
 
 The [`examples/`](examples) folder contains the classes and a small repository for two of the examples below: the author, and Eugenia.
@@ -275,6 +300,7 @@ A class diagram translates into files with fixed rules:
 
 - **A node is contained in a single parent**, since a folder has a single location. When several nodes share an object, one contains it and the others refer to it.
 - **Names starting with `_` are reserved.** They hold an attribute of the node, or a fully derived subtree. A folder without an `index.md` only groups nodes and is not one itself.
+- **`_index/` is such a subtree.** The folders it contains are nodes like the others, which can be linked to and discussed. Its own `index.md` is not a node: it is the summary of the whole. Since a program writes this folder, changes made there by hand are lost the next time.
 - **Moving or renaming a node** rewrites the relative links that point to it, in the same commit. References by identifier do not change.
 
 ### Visibility
@@ -392,6 +418,10 @@ classDiagram
     Reference *-- Section
     Section *-- Section
 
+    class Section {
+        int order
+    }
+
     class Reference {
         ReferenceKind kind
         String[] authors
@@ -413,7 +443,16 @@ classDiagram
 ```
 
 - `Book` and `Recording` are subclasses because they add something: an ISBN, and a transcription for audio and video. Articles and websites add nothing, so they are references of a different `kind`.
-- `make_tree_index()` turns the content of a reference into a tree of sections, from a global summary to the details. The result goes into its `_index/` folder.
+- `make_tree_index()` turns the text of a reference into a tree of sections, from a global summary to the details. The result goes into its `_index/` folder, and the summary becomes the description of the reference.
+- `build_transcription()` writes what is said in the attached file in `_transcription.md`. The transcription is then part of the text of the recording, which is indexed like any other reference.
+
+**The index is made once, and then read many times.** Answering a question from the sections costs much less than reading a whole book again, and a small model is enough. Three rules make it reliable:
+
+- **Only what the reference says is kept.** Models tend to complete a short text with what they remember of its subject. MooD drops a sentence when fewer than 40% of its meaningful words are in the reference, and a section when nothing is left of it. This check compares words, not meanings: it removes most additions, but not an error written with the words of the text.
+- **A long reference is read in parts** of about 60,000 characters, three at a time. The model then gathers the topics of the parts. If the outline of a part is too long for one answer, the part is split in two.
+- **An index that is made again keeps the identifiers** of the sections whose title and place have not changed, so the links and discussions about them still work. Sections written by hand, outside `_index/`, are never touched.
+
+Without a model, the sections are made from the headings of the text. This never replaces an index written by a model.
 
 ### Author
 
@@ -446,6 +485,7 @@ library/
     _index/                  the result of make_tree_index()
       index.md               the summary of the article
       origins/index.md       a section
+      the-first-wife-of-adam/index.md
   discourse-on-the-method/
     index.md                 another reference (type: book)
 ```
@@ -585,6 +625,8 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 | References | `type: source`, cited in `sources`, <kbd>S</kbd> key and `/source` command | `type: reference`, cited in `references`, <kbd>R</kbd> key and `/reference` command |
 | Messages | side by side in the folder of the discussion, linked by a `parent` field | each message contains its replies |
 | Quizzes and saved questions | a single file each | discussions like the others |
+| Sections of a reference | known by the reference and their path in its index | nodes with their own identifier |
+| Knowledge to extract | proposed while the reference is indexed | proposed by Eugenia, in a separate request |
 | Search | the AI reads the tree and compares meanings; keywords are only in the search page | the user chooses among the three |
 | What the AI reads in a discussion | the whole wiki | the tree of the node by default, or the scope chosen by the user |
 | Import from another wiki | planned | built in |
@@ -593,7 +635,7 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 ## Roadmap
 
 1. **Core library** (done): `Node`, `Discussion` and `Message`, with reading, writing and validating Markdown files.
-2. **Shared classes** (started): `Library`, `Reference` and their subclasses have their attributes. `Section`, `make_tree_index()` and `build_transcription()` remain to be written.
+2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
 3. **Search**: the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface**: the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.

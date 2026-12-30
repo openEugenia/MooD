@@ -324,6 +324,30 @@ export function markdownToText(markdown: string): string {
     .trim();
 }
 
+export interface MarkdownHeading {
+  /** 1 for `#`, 2 for `##`… */
+  depth: number;
+  title: string;
+  start: number;
+  end: number;
+}
+
+/** The headings of a text, with their positions. */
+export function headings(markdown: string): MarkdownHeading[] {
+  let tree: Root;
+  try {
+    tree = fromMarkdown(markdown);
+  } catch {
+    return [];
+  }
+  return tree.children.flatMap((node) => {
+    const start = node.position?.start.offset;
+    const end = node.position?.end.offset;
+    if (node.type !== "heading" || start === undefined || end === undefined) return [];
+    return [{ depth: node.depth, title: markdownToText(markdown.slice(start, end)), start, end }];
+  });
+}
+
 /** Text of the first paragraph (headings are ignored). */
 export function firstParagraph(markdown: string): string {
   let tree: Root;

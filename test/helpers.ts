@@ -1,4 +1,11 @@
-import { memoryStore, Repository, type FileStore, type RepositoryOptions } from "../src/index.ts";
+import {
+  memoryStore,
+  Repository,
+  type AiProvider,
+  type AiRequest,
+  type FileStore,
+  type RepositoryOptions,
+} from "../src/index.ts";
 
 /** A valid node file. */
 export function file(attributes: Record<string, unknown>, content = ""): string {
@@ -16,4 +23,17 @@ export async function open(
 ): Promise<{ repository: Repository; store: FileStore & { files: ReadonlyMap<string, string> } }> {
   const store = memoryStore(files);
   return { store, repository: await Repository.open(store, { now: () => NOW, ...options }) };
+}
+
+/** A model that answers what it is told to, and remembers what it was asked. */
+export function fake(answer: (request: AiRequest) => unknown): AiProvider & { asked: AiRequest[] } {
+  const asked: AiRequest[] = [];
+  return {
+    model: "fake-1",
+    asked,
+    generate: async (request) => {
+      asked.push(request);
+      return answer(request);
+    },
+  };
 }
