@@ -62,7 +62,7 @@ export function kindOf(node: Node): string {
 }
 
 /** What a node contains, by class: `2 categories, 1 knowledge item`. */
-export function contentsOf(node: Node): { type: NodeClass; text: string; count: number }[] {
+export function countsOf(node: Node): { type: NodeClass; text: string; count: number }[] {
   const counts = new Map<NodeClass, number>();
   for (const child of node.children) counts.set(child.class, (counts.get(child.class) ?? 0) + 1);
   return [...counts].map(([type, count]) => ({

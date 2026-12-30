@@ -1,16 +1,10 @@
 /** What the graph gives to its cards and its windows. */
-import { createContext, useContext, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, type RefObject } from "react";
 import type { Action } from "../graph/actions.ts";
-import type { Graph } from "../graph/graph.ts";
+import type { Card, Graph } from "../graph/graph.ts";
 import type { Node, NodeClass } from "../node.ts";
 import type { Repository } from "../repository.ts";
 import type { SearchKind } from "../search/search.ts";
-
-/** The place where something is asked: a card. */
-export interface Asked {
-  key: string;
-  node: Node;
-}
 
 /** What a user lets the AI read, and the kinds of search they chose. */
 export interface Reading {
@@ -33,11 +27,11 @@ export interface Mood {
   /** Goes to a node, at its place in the tree; the Back button comes back. */
   follow(node: Node): void;
   /** Writes a message on a card. */
-  say(on: Asked, message: string): void;
+  say(on: Card, message: string): void;
   /** Runs an action, with what was written after its name or the node that was chosen. */
-  act(on: Asked, action: Action, input: string | Node): void;
-  /** Runs something else on the nodes, then saves; what fails is shown. */
-  change(work: () => unknown): Promise<boolean>;
+  act(on: Card, action: Action, input: string | Node): void;
+  /** Makes a change and saves it; what fails is shown. */
+  change(work: () => unknown, description: string): Promise<boolean>;
   add(type: NodeClass, parent: Node | null, title?: string): void;
   stop(key: string): void;
   /** What is written in the field of a card and not sent yet. */
@@ -47,7 +41,6 @@ export interface Mood {
   /** The field of the active card. */
   field: RefObject<HTMLTextAreaElement | null>;
   focusCard(): void;
-  renderCard: ((node: Node) => ReactNode) | undefined;
 }
 
 export const MoodContext = createContext<Mood | null>(null);

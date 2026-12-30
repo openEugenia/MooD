@@ -4,7 +4,6 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
-  actionsOf,
   matchingActions,
   matchingNodes,
   placeOf,
@@ -16,11 +15,12 @@ import { styleOf } from "../graph/style.ts";
 import { Node } from "../node.ts";
 import { useMood } from "./context.ts";
 import { Icon } from "./Icon.tsx";
+import { actionsFor, type CardParts } from "./parts.ts";
 
 type Option = { action: Action; node?: Node };
 
-export function Field({ card }: { card: Card }) {
-  const { repository, revision, unsent, field, say, act, focusCard } = useMood();
+export function Field({ card, parts }: { card: Card; parts: CardParts | undefined }) {
+  const { repository, revision, editable, unsent, field, say, act, focusCard } = useMood();
   const { node, key } = card;
   const [text, setText] = useState(() => unsent.get(key) ?? "");
   const [focused, setFocused] = useState(false);
@@ -30,8 +30,8 @@ export function Field({ card }: { card: Card }) {
 
   // (The nodes change in place: `revision` tells when.)
   const actions = useMemo(
-    () => (card.kind === "group" ? [] : actionsOf(node)),
-    [card.kind, node, revision],
+    () => actionsFor(card, parts, editable),
+    [card, parts, editable, revision],
   );
   const written = readAction(text);
   const action = written && actions.find((a) => a.name === written.name);
@@ -54,9 +54,23 @@ export function Field({ card }: { card: Card }) {
     setChosen(0);
     if (next === "") unsent.delete(key);
     else unsent.set(key, next);
+    parts?.field?.onWrite?.(next);
   };
-  const { field: placeholder } =
-    card.kind === "group" ? Node.style : styleOf(node.class, repository.classes);
+  const { field: usual } =
+    card.kind === "node" ? styleOf(node.class, repository.classes) : Node.style;
+  const hint = parts?.field?.hint ?? usual;
+  /** The commands that suit what is being written better than sending it. */
+  const suited = useMemo(
+    () =>
+      written || text === ""
+        ? []
+        : actions.flatMap((action) => {
+            const { does } = action;
+            const words = does.kind === "command" && does.command.suits?.(node, text);
+            return words ? [{ action, words }] : [];
+          }),
+    [actions, text, node],
+  );
 
   // As tall as its text.
   useEffect(() => {
@@ -118,8 +132,8 @@ export function Field({ card }: { card: Card }) {
           ref={field}
           rows={1}
           value={text}
-          placeholder={actions.length > 0 ? `${placeholder}, or / for its commands` : placeholder}
-          aria-label={`${placeholder}: ${node.title}`}
+          placeholder={actions.length > 0 ? `${hint}, or / for its commands` : hint}
+          aria-label={parts?.field?.label ?? `${hint}: ${node.title}`}
           role="combobox"
           aria-autocomplete="list"
           aria-expanded={open}
@@ -147,8 +161,24 @@ export function Field({ card }: { card: Card }) {
             : `${missing.choices ? "Choose" : "Write"}: ${missing.input}`}
         </p>
       )}
+      {suited.map(({ action, words }) => (
+        <button
+          key={action.name}
+          type="button"
+          className="mood-field__offer"
+          onClick={() => run(action, text.trim())}
+        >
+          {words}
+        </button>
+      ))}
       {open && (
-        <ul ref={list} id={`${id}-list`} role="listbox" className="mood-field__list">
+        <ul
+          ref={list}
+          id={`${id}-list`}
+          role="listbox"
+          aria-label="Commands"
+          className="mood-field__list"
+        >
           {options.map((option, i) => (
             <li
               key={option.node ? `${option.node.path}/` : option.action.name}

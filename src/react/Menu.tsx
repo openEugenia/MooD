@@ -14,6 +14,13 @@ const KINDS: Record<SearchKind, string> = {
   tree: "By reading the tree",
 };
 
+/** What is done to the whole repository. */
+const WORK: Record<string, string> = {
+  save: "Save the changes",
+  describe: "Write descriptions",
+  embed: "Compute embeddings",
+};
+
 export function Menu({ children }: { children: ReactNode }) {
   const { repository, revision, editable, reading, setReading, change, add } = useMood();
   const { ai, embedder } = repository;
@@ -42,7 +49,7 @@ export function Menu({ children }: { children: ReactNode }) {
   };
   const work = (name: string, task: () => Promise<unknown>) => async (): Promise<void> => {
     setBusy(name);
-    await change(task);
+    await change(task, WORK[name]!);
     setBusy("");
   };
   /** The deepest first: the description of a category is made from those of its nodes. */
@@ -164,7 +171,7 @@ function Search({ kinds }: { kinds: readonly SearchKind[] }) {
     event.preventDefault();
     if (query.trim() === "") return;
     setBusy(true);
-    await change(async () => setFound(await repository.search(query, { kinds })));
+    await change(async () => setFound(await repository.search(query, { kinds })), "Search");
     setBusy(false);
   };
   return (

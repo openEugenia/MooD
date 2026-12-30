@@ -484,7 +484,19 @@ export const App = ({ repository }: { repository: Repository }) => (
 );
 ```
 
-`react`, `react-dom`, `@xyflow/react`, `react-markdown` and `remark-gfm` are only needed for this component. An app can complete it with `renderCard`, `renderPage` and `menu`, make it read-only with `editable={false}`, and keep the address itself with `address` and `onNavigate`. Its colors follow those of the openEugenia charter when the page defines them, and can be changed with the `--mood-*` variables of the class `.mood`.
+`react`, `react-dom`, `@xyflow/react`, `react-markdown` and `remark-gfm` are only needed for this component. An app can change what it needs to, and leave the rest:
+
+| Property | What the app decides |
+|---|---|
+| `editable` | `false` makes it read-only |
+| `address`, `onNavigate` | keeps the active card in the address of the app |
+| `customize` | what a card shows, what a message does there, and its commands |
+| `makeGraph` | which cards there are: a subclass of `Graph` places nodes elsewhere, or adds cards that are not nodes |
+| `apply` | how a change is saved, for an app that does not write files (see `Repository.preview()`) |
+| `renderPage`, `menu`, `renderMenu` | the page of a node, and the menu |
+| `covered` | whether a window of the app is open over the graph |
+
+Eugenia uses them to show its flashcards, the answers given to them and the knowledge to extract from a reference. The colors of the interface follow those of the openEugenia charter when the page defines them, and can be changed with the `--mood-*` variables of the class `.mood`.
 
 ### What is on the screen
 
@@ -519,7 +531,7 @@ A card shows only what matters: the title, the description, what the node contai
 
 ### Moving around
 
-The keyboard is enough to go anywhere, and a click on a card does the same.
+The keyboard is enough to go anywhere, and a click on a card does the same. A double click opens its page.
 
 | Key | Action |
 |---|---|
@@ -754,25 +766,23 @@ The same field behaves differently depending on the node, which is polymorphism 
 
 | Class | A message | Its own commands |
 |---|---|---|
-| `Category` | starts a discussion | `/quiz`, `/category`, `/knowledge`, `/source`, `/import`, `/extract` |
+| `Category` | starts a discussion | `/quiz`, `/category`, `/knowledge`, `/reference`, `/import`, `/extract` |
 | `Knowledge` | starts a discussion | `/quiz`, `/flashcard` |
-| `Flashcard` | answers the question | `/reveal`, `/quiz` |
+| `Flashcard` | answers the question | `/reveal`, `/quiz`, `/discuss` |
+| `Library` | searches it | `/reference`, `/import` |
 | `Reference` | starts a discussion | `/quiz`, `/review`, `/extract` |
 | `Section` | starts a discussion | `/quiz`, `/review` |
-| `Discussion`, `Message` | replies | `/extract`, and `/again` on a message of the user |
+| `Discussion`, `Message` | replies | `/extract`, and `/answer` on a message of the user |
 
-The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which correspond to the methods of `Node`.
+A category, a knowledge item, a flashcard and a reference also share `/ask`, `/note`, `/edit`, `/move` and `/remove`. The last three are commands of `Node`, which Eugenia runs in its own way.
 
 #### What still differs in the interface
 
-The files of Eugenia follow this document. Its interface came first, and still has its own graph:
+Eugenia uses the files, the graph, the cards and the navigation described here. It differs on three points:
 
-| | Eugenia today | With the interface of MooD |
+| | Eugenia today | In this document |
 |---|---|---|
-| References | called sources: <kbd>S</kbd> key and `/source` command | <kbd>R</kbd> key and `/reference` command |
 | Knowledge to extract | proposed while the reference is indexed | proposed by Eugenia, in a separate request |
-| Search | the AI reads the tree and compares meanings; keywords are only in the search page | the user chooses among the three |
-| What the AI reads in a discussion | the whole wiki | the tree of the node by default, or the scope chosen by the user |
 | Import from another wiki | planned | built in |
 | Reference copy | on GitHub, with offline work | the local git repository |
 
@@ -782,7 +792,7 @@ The files of Eugenia follow this document. Its interface came first, and still h
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
 3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface** (done): the graph, extracted from Eugenia as a component.
-5. **Eugenia on MooD** (in progress): the wikis of Eugenia are MooD repositories, and the existing ones are converted (done). The interface of Eugenia uses the one of MooD (to do).
+5. **Eugenia on MooD** (in progress): the wikis of Eugenia are MooD repositories, the existing ones are converted, and its interface is the one of MooD (done). The publication and the model providers still have to move (to do).
 6. **Imports** between repositories.
 7. **Landing page**, in the `page/` folder, published with GitHub Pages.
 
@@ -792,7 +802,7 @@ Much of Eugenia moves into MooD, which makes Eugenia simpler and the shared part
 |---|---|---|---|
 | `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references | publication | mastery |
 | `packages/ai` | — | model providers, search, indexing and transcription of references | extraction of knowledge, flashcards, evaluation of answers |
-| `packages/web` | — | the graph, its cards and its navigation | quizzes, dashboard |
+| `packages/web` | the graph, its cards and its navigation | — | quizzes, dashboard |
 
 ## Perspectives
 

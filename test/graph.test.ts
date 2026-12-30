@@ -1,7 +1,15 @@
 import { fileURLToPath } from "node:url";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { idOf, Message, Node, Reference, Repository, type NodeClass } from "@openeugenia/mood";
+import {
+  Discussion,
+  idOf,
+  Message,
+  Node,
+  Reference,
+  Repository,
+  type NodeClass,
+} from "@openeugenia/mood";
 import { folder } from "@openeugenia/mood/fs";
 import { Author } from "../examples/author/classes.ts";
 import { Category, classes, Flashcard, Knowledge, Quiz } from "../examples/eugenia/classes.ts";
@@ -11,11 +19,20 @@ import {
   matchingNodes,
   needsForm,
   readAction,
+  withCommands,
 } from "../src/graph/actions.ts";
 import { fieldsOf, fromInput, toInput } from "../src/graph/fields.ts";
-import { draftUnder, Graph, neighbor, remember, type Card, type View } from "../src/graph/graph.ts";
+import {
+  draftUnder,
+  Graph,
+  neighbor,
+  remember,
+  type Card,
+  type Extra,
+  type View,
+} from "../src/graph/graph.ts";
 import { layoutTree, type TreeItem } from "../src/graph/layout.ts";
-import { contentsOf, kindOf, labelOf, pluralOf, styleOf } from "../src/graph/style.ts";
+import { countsOf, kindOf, labelOf, pluralOf, styleOf } from "../src/graph/style.ts";
 import { fake, file, open } from "./helpers.ts";
 
 const path = fileURLToPath(new URL("../examples/eugenia/repository", import.meta.url));
@@ -139,6 +156,91 @@ describe("the graph", () => {
     expect(seen.size).toBeGreaterThan(repository.tree().length);
   });
 
+  describe("of an app that shows more than the tree", () => {
+    /** The items to extract from a reference, with their flashcard, and those already extracted. */
+    class AppGraph extends Graph {
+      override contentsOf(node: Node): readonly (Node | Extra)[] {
+        if (!(node instanceof Reference)) return super.contentsOf(node);
+        const lilith = this.repository.find(Knowledge).find((k) => k.title === "Lilith")!;
+        const card = { name: "card", title: "Q", kind: "Flashcard to add" };
+        const item = { name: "a/b", title: "To add", kind: "To add", children: [card] };
+        return [...super.contentsOf(node), lilith, item];
+      }
+      override placeOf(discussion: Discussion): Node {
+        return discussion.about ?? node("Demo wiki");
+      }
+    }
+    let source: string;
+    beforeEach(() => {
+      graph = new AppGraph(repository);
+      source = graph.addressOf(node("Wikipedia: Black Moon Lilith"));
+    });
+
+    it("shows its cards, and nodes that are elsewhere, with all they contain", () => {
+      const shown = view(source);
+      expect(under(shown).slice(-2)).toEqual(["Lilith", "(extra 1)"]);
+      const last = shown.cards.filter((c) => c.parent === source).slice(-2);
+      const lilith = graph.addressOf(node("Lilith"));
+      expect(last.map((c) => c.key)).toEqual([`${source}/shown/${lilith}`, `${source}/+a%2Fb`]);
+      const card = `${source}/+a%2Fb/+card`;
+      expect(branch(card).slice(-3)).toEqual([
+        "Wikipedia: Black Moon Lilith",
+        "(extra 1)",
+        "(extra 0)",
+      ]);
+      expect(view(card).active.extra!.title).toBe("Q");
+      expect(graph.branch(`${source}/+c`)).toBeNull();
+      // Its flashcard, seen from there
+      const [flashcard] = node("Lilith").children;
+      const near = graph.addressNear(flashcard!, `${source}/shown/${lilith}`);
+      expect(near).toBe(`${source}/shown/${graph.addressOf(flashcard!)}`);
+      expect(branch(near).slice(-3)).toEqual([
+        "Wikipedia: Black Moon Lilith",
+        "Lilith",
+        flashcard!.title,
+      ]);
+      expect(graph.addressNear(node("Science"), source)).toBe(graph.addressOf(node("Science")));
+      expect(graph.addressNear(node("Lilith"), `${source}/+a%2Fb`)).toBe(
+        `${source}/shown/${lilith}`,
+      );
+    });
+
+    it("gives every card an address that leads back to it", () => {
+      const seen = new Set<string>();
+      const queue = [source];
+      for (let key = queue.shift(); key !== undefined; key = queue.shift()) {
+        if (seen.has(key) || key.split("/references").length > 2) continue;
+        seen.add(key);
+        const shown = view(key);
+        expect(shown.active.key).toBe(key);
+        for (const child of shown.cards.filter((c) => c.parent === key)) {
+          expect(view(child.key).branch, child.key).toEqual([...shown.branch, child.key]);
+          queue.push(child.key);
+        }
+      }
+      expect(seen.size).toBeGreaterThan(10);
+    });
+
+    it("can place a discussion about nothing", () => {
+      node("Lilith").remove({ recursive: true });
+      graph = new AppGraph(repository);
+      expect(names(graph.roots())).toEqual(["Library", "Demo wiki"]);
+      const placed = graph.discussionsOf(node("Demo wiki")).map((d) => d.title);
+      expect(placed).toContain("Lilith and the Black Moon");
+    });
+
+    it("still shows the active card when it is left out", () => {
+      class Without extends Graph {
+        override contentsOf(): readonly Node[] {
+          return [];
+        }
+      }
+      const science = view(graph.addressOf(node("Science"))).active.key;
+      const shown = new Without(repository).view(science)!;
+      expect(shown.cards.map((c) => c.key)).toContain(science);
+    });
+  });
+
   it("does not follow an address that leads nowhere", () => {
     const lilith = graph.addressOf(node("Lilith"));
     for (const address of ["", "nobody", "%", `${lilith}/other`, `${lilith}/references/nobody`])
@@ -246,7 +348,7 @@ describe("the style of a class", () => {
       },
       { classes },
     );
-    expect(contentsOf(repository.get("a")!).map((c) => c.text)).toEqual([
+    expect(countsOf(repository.get("a")!).map((c) => c.text)).toEqual([
       "2 categories",
       "1 knowledge item",
     ]);
@@ -295,6 +397,28 @@ describe("the actions behind /", () => {
     const message = repository.get("k")!.discuss("Why?");
     expect(list(message)[0]).toBe("answer");
     expect(list(message.discussion!)).not.toContain("move");
+  });
+
+  it("can be those of an app: first, or instead of the others", async () => {
+    const { repository } = await open(
+      { "k/index.md": file({ id: "k", type: "knowledge" }) },
+      { classes },
+    );
+    const node = repository.get("k")!;
+    const run = (): undefined => undefined;
+    const own = {
+      quiz: { description: "Quiz", run },
+      rename: { description: "Its own", run },
+      hidden: { description: "Hidden", available: () => false, run },
+      remove: null,
+      flashcard: null,
+    };
+    const all = withCommands(node, own, actionsOf(node));
+    expect(all.slice(0, 2).map((a) => a.name)).toEqual(["quiz", "rename"]);
+    expect(all.filter((a) => a.name === "rename").map((a) => a.description)).toEqual(["Its own"]);
+    const names = all.map((a) => a.name);
+    expect(names).toContain("move");
+    for (const name of ["hidden", "remove", "flashcard"]) expect(names).not.toContain(name);
   });
 
   it("are filtered by what is written", async () => {

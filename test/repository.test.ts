@@ -447,6 +447,38 @@ describe("a store changed by someone else", () => {
     expect(repository.changes).toEqual([]);
   });
 
+  it("says what an operation would change, without anyone noticing", async () => {
+    const { repository, store } = await open(tree);
+    const seen: (string | undefined)[] = [];
+    repository.subscribe(() => seen.push(repository.get("a")?.title));
+    const { title } = repository.get("a")!;
+    const changes = await repository.preview(async () => {
+      repository.get("a")!.update({ title: "Better" });
+      await Promise.resolve();
+      expect(repository.get("a")!.title).toBe("Better");
+    });
+    expect(changes).toEqual([
+      { op: "write", path: "a/index.md", text: expect.stringContaining("Better") as string },
+    ]);
+    await Promise.resolve();
+    expect(seen).toEqual([title]);
+    expect(repository.get("a")!.title).toBe(title);
+    expect(repository.changes).toEqual([]);
+    expect(store.files.get("a/index.md")).toBe(tree["a/index.md"]);
+
+    const fail = (): never => {
+      repository.get("a")!.update({ title: "Worse" });
+      throw new Error("No.");
+    };
+    await expect(repository.preview(fail)).rejects.toThrow("No.");
+    expect(repository.get("a")!.title).toBe(title);
+
+    // What is not saved yet would be lost.
+    repository.get("a")!.write("Mine.");
+    await expect(repository.preview(() => undefined)).rejects.toThrow("not saved yet");
+    expect(repository.get("a")!.content).toBe("Mine.");
+  });
+
   it("only reads the files whose stamp changed", async () => {
     const memory = memoryStore(tree);
     const read: string[] = [];

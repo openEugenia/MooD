@@ -64,7 +64,10 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
           {modified_at && modified_at !== created_at && `, changed ${formatDate(modified_at)}`}
         </span>
         {editable && node.outdated && (
-          <button type="button" onClick={() => void change(() => repository.record(node))}>
+          <button
+            type="button"
+            onClick={() => void change(() => repository.record(node), `Update “${node.title}”`)}
+          >
             Update its file to the current version of its class
           </button>
         )}

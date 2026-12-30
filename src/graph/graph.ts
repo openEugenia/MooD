@@ -8,24 +8,42 @@
  * - `A`: the node whose identifier is A, at its place in the tree. A discussion is under the node
  *   it is about;
  * - `A/references` and `A/discussions`: the two groups of A;
- * - `A/references/B`: the node B, seen from the references of A or inside one of them.
+ * - `A/references/B`: the node B, seen from the references of A or inside one of them;
+ * - `A/shown/B`: the same for a node that A shows although it is elsewhere in the tree;
+ * - `A/+name`: a card of the app that is not a node.
  */
-import { Discussion, type Node } from "../node.ts";
+import { Discussion, Node, type Shape } from "../node.ts";
 import { Reference } from "../library.ts";
 import type { Repository } from "../repository.ts";
 import type { TreeItem } from "./layout.ts";
 
 export type GroupKind = "references" | "discussions";
 
+/** A card that is not a node: what an app proposes, or computes, about the node above it. */
+export interface Extra {
+  /** Its name in the address, that no other card of the same parent has. */
+  name: string;
+  title: string;
+  /** What it is, in a few words. */
+  kind: string;
+  /** (Otherwise, those of the node above it.) */
+  color?: string;
+  shape?: Shape;
+  children?: readonly Extra[];
+  /** What the app needs to draw it. */
+  data?: unknown;
+}
+
 export interface Card extends TreeItem {
   /** Its address. */
   key: string;
   /** Address of the card on its left. */
   parent: string | null;
-  kind: "node" | "group" | "draft";
-  /** The node, the owner of the group, or the node that the draft answers. */
+  kind: "node" | "group" | "draft" | "extra";
+  /** The node, or the one that the group, the draft or the card of the app is under. */
   node: Node;
   group?: GroupKind;
+  extra?: Extra;
   /** Number of nodes it contains or folds. */
   count: number;
 }
@@ -47,54 +65,77 @@ export type Direction = "left" | "right" | "up" | "down";
 
 /** (Identifiers are encoded: none of them can contain a `+`.) */
 const DRAFT = "+draft";
+const SHOWN = "shown";
 
 /** The nodes of a branch, and where it goes through discussions. */
 type Step = Node | "discussions";
 
-/** The graph of a repository, at one moment: to make again after a change. */
+/**
+ * The graph of a repository, at one moment: to make again after a change. An app that shows more
+ * than the tree overrides `contentsOf()` or `placeOf()`.
+ */
 export class Graph {
-  readonly #repository: Repository;
-  #discussions: Map<string, Discussion[]> | undefined;
+  protected readonly repository: Repository;
+  #discussions: Map<Node, Discussion[]> | undefined;
   #referring: Map<string, Node[]> | undefined;
 
   constructor(repository: Repository) {
-    this.#repository = repository;
+    this.repository = repository;
+  }
+
+  /**
+   * What a node shows between its references and its discussions: the nodes it contains. The others
+   * can be cards of the app, or nodes that are elsewhere in the tree.
+   */
+  contentsOf(node: Node): readonly (Node | Extra)[] {
+    return node.children;
+  }
+
+  /** The node that a discussion is shown under. */
+  placeOf(discussion: Discussion): Node | undefined {
+    return discussion.about;
   }
 
   /** The address of a node, at its place in the tree. */
   addressOf(node: Node): string {
     // Two files can have the same identifier by mistake: the path tells them apart.
-    const known = node.id !== "" && this.#repository.get(node.id) === node;
+    const known = node.id !== "" && this.repository.get(node.id) === node;
     return encodeURIComponent(known ? node.id : `./${node.path}`);
   }
 
+  /** The address of a node, near a card if it is shown there too. */
+  addressNear(node: Node, key: string): string {
+    const own = this.addressOf(node);
+    const prefix = prefixOf(key);
+    const near = [`${key}/${SHOWN}/${own}`, `${prefix}${SHOWN}/${own}`, `${prefix}${own}`];
+    return near.find((address) => this.branch(address)) ?? own;
+  }
+
   #nodeAt(address: string): Node | undefined {
-    let id: string;
-    try {
-      id = decodeURIComponent(address);
-    } catch {
-      return undefined; // written by hand
-    }
-    const repository = this.#repository;
+    const id = decode(address);
+    if (id === undefined) return undefined; // written by hand
+    const { repository } = this;
     return repository.get(id) ?? (id.startsWith("./") ? repository.at(id.slice(2)) : undefined);
   }
 
   /** The first cards: the nodes that no other contains, and the discussions about nothing. */
   roots(): Card[] {
-    const lost = this.#repository.discussions.filter((d) => !d.about);
-    return [...this.#repository.roots, ...lost].map((node) => this.#card(node, null, ""));
+    const lost = this.repository.discussions.filter((d) => !this.placeOf(d));
+    return [...this.repository.roots, ...lost].map((node) => this.#card(node, null, ""));
   }
 
   /** The discussions about a node, the latest first. */
   discussionsOf(node: Node): readonly Discussion[] {
     if (!this.#discussions) {
       const started = (d: Discussion): string => d.attributes.created_at ?? "";
-      const all = this.#repository.discussions.sort((a, b) => started(b).localeCompare(started(a)));
+      const all = this.repository.discussions.sort((a, b) => started(b).localeCompare(started(a)));
       this.#discussions = new Map();
-      for (const discussion of all)
-        push(this.#discussions, discussion.attributes.about, discussion);
+      for (const discussion of all) {
+        const place = this.placeOf(discussion);
+        if (place) push(this.#discussions, place, discussion);
+      }
     }
-    return node.id === "" ? [] : (this.#discussions.get(node.id) ?? []);
+    return this.#discussions.get(node) ?? [];
   }
 
   /**
@@ -102,13 +143,14 @@ export class Graph {
    * without those that are already on its branch or among its children.
    */
   referencesOf(card: Card, branch: readonly Card[]): Node[] {
+    if (card.kind !== "node") return [];
     if (!this.#referring) {
       this.#referring = new Map();
-      for (const reference of this.#repository.find(Reference))
+      for (const reference of this.repository.find(Reference))
         for (const { id } of reference.references()) push(this.#referring, id, reference);
     }
     const { node } = card;
-    const shown = new Set<Node>([...branch.map((c) => c.node), node, ...node.children]);
+    const shown = new Set<unknown>([...branch.map((c) => c.node), node, ...this.contentsOf(node)]);
     const nodes = [...node.relative_nodes, ...(this.#referring.get(node.id) ?? [])];
     return [...new Set(nodes)].filter((n) => !shown.has(n));
   }
@@ -120,20 +162,30 @@ export class Graph {
       depth: parent ? parent.depth + 1 : 0,
       kind: "node",
       node,
-      count: node.children.length,
+      count: this.contentsOf(node).length,
     };
   }
 
   #group(owner: Card, group: GroupKind, count: number): Card {
-    return {
-      key: `${owner.key}/${group}`,
-      parent: owner.key,
-      depth: owner.depth + 1,
-      kind: "group",
-      node: owner.node,
-      group,
-      count,
-    };
+    return { ...under(owner, group), kind: "group", node: owner.node, group, count };
+  }
+
+  #extra(owner: Card, extra: Extra): Card {
+    const count = extra.children?.length ?? 0;
+    return { ...under(owner, nameOf(extra)), kind: "extra", node: owner.node, extra, count };
+  }
+
+  /** What a card contains, without its groups. */
+  #contents(card: Card): readonly (Node | Extra)[] {
+    if (card.kind === "node") return this.contentsOf(card.node);
+    return card.extra?.children ?? [];
+  }
+
+  /** The nodes that a card shows although they are elsewhere in the tree. */
+  #shownBy(card: Card): Node[] {
+    return this.#contents(card).filter(
+      (n): n is Node => n instanceof Node && !(card.kind === "node" && n.parent === card.node),
+    );
   }
 
   /** The cards from the root to an address, or `null` if it leads nowhere (any more). */
@@ -142,28 +194,43 @@ export class Graph {
     const node = this.#nodeAt(first!);
     if (!node) return null;
     const branch: Card[] = [];
-    this.#follow(branch, stepsTo(node), "");
+    this.#follow(branch, this.#stepsTo(node), "");
     while (rest.length > 0) {
       const owner = branch.at(-1)!;
-      const [group, next] = rest.splice(0, 2);
-      if (group === "discussions" && next === undefined) {
+      const step = rest.shift()!;
+      if (step === "discussions") {
         const { length } = this.discussionsOf(owner.node);
-        if (length === 0) return null;
-        branch.push(this.#group(owner, group, length));
-      } else if (group === "references") {
+        if (length === 0 || owner.kind !== "node") return null;
+        branch.push(this.#group(owner, step, length));
+      } else if (step === "references") {
         const references = this.referencesOf(owner, branch);
         if (references.length === 0) return null;
-        const folded = this.#group(owner, group, references.length);
+        const folded = this.#group(owner, step, references.length);
         branch.push(folded);
-        if (next === undefined) break;
-        const target = this.#nodeAt(next);
-        const steps = target ? stepsTo(target) : [];
-        const from = steps.findLastIndex((s) => s !== "discussions" && references.includes(s));
-        if (from < 0) return null;
-        this.#follow(branch, steps.slice(from), `${folded.key}/`);
-      } else return null;
+        if (rest.length === 0) break;
+        if (!this.#enter(branch, references, rest.shift()!, `${folded.key}/`)) return null;
+      } else if (step === SHOWN) {
+        const nodes = this.#shownBy(owner);
+        if (!this.#enter(branch, nodes, rest.shift() ?? "", `${owner.key}/${SHOWN}/`)) return null;
+      } else {
+        const extra = this.#contents(owner).find(
+          (e): e is Extra => !(e instanceof Node) && nameOf(e) === step,
+        );
+        if (!extra) return null;
+        branch.push(this.#extra(owner, extra));
+      }
     }
     return branch;
+  }
+
+  /** Continues a branch through one of these nodes, down to the one at an address. */
+  #enter(branch: Card[], nodes: readonly Node[], address: string, prefix: string): boolean {
+    const target = this.#nodeAt(address);
+    const steps = target ? this.#stepsTo(target) : [];
+    const from = steps.findLastIndex((s) => s !== "discussions" && nodes.includes(s));
+    if (from < 0) return false;
+    this.#follow(branch, steps.slice(from), prefix);
+    return true;
   }
 
   #follow(branch: Card[], steps: readonly Step[], prefix: string): void {
@@ -175,6 +242,23 @@ export class Graph {
           : this.#card(step, last, prefix),
       );
     }
+  }
+
+  /** The way from a root to a node; a discussion goes through the node it is about. */
+  #stepsTo(node: Node): Step[] {
+    const steps: Step[] = [...node.ancestors(), node];
+    const seen = new Set<Node>();
+    for (let first = steps[0]; first instanceof Discussion;) {
+      const place = this.placeOf(first);
+      if (!place) break;
+      seen.add(first);
+      const above = [...place.ancestors(), place];
+      // A discussion about one of its own messages goes nowhere.
+      if (above.some((n) => seen.has(n))) break;
+      steps.unshift(...above, "discussions");
+      first = above[0];
+    }
+    return steps;
   }
 
   /** The cards on the right of the last one of a branch. */
@@ -190,11 +274,16 @@ export class Graph {
         this.#card(n, card, `${card.key}/`),
       );
     const references = this.referencesOf(card, branch).length;
-    const discussions = this.discussionsOf(card.node).length;
-    const prefix = prefixOf(card.key);
+    const discussions = card.kind === "node" ? this.discussionsOf(card.node).length : 0;
+    const elsewhere = new Set(this.#shownBy(card));
+    const contents = this.#contents(card).map((item) => {
+      if (!(item instanceof Node)) return this.#extra(card, item);
+      const prefix = elsewhere.has(item) ? `${card.key}/${SHOWN}/` : prefixOf(card.key);
+      return this.#card(item, card, prefix);
+    });
     return [
       ...(references > 0 ? [this.#group(card, "references", references)] : []),
-      ...card.node.children.map((node) => this.#card(node, card, prefix)),
+      ...contents,
       ...(drafts.has(card.key) ? [draftOf(card)] : []),
       ...(discussions > 0 ? [this.#group(card, "discussions", discussions)] : []),
     ];
@@ -212,6 +301,8 @@ export class Graph {
     const active = branch?.at(-1);
     if (!branch || !active) return null;
     const siblings = branch.length > 1 ? this.children(branch.slice(0, -1), drafts) : this.roots();
+    // (It is shown even if an app leaves it out of what its parent contains.)
+    if (!siblings.some((c) => c.key === active.key)) siblings.unshift(active);
     const cards = [...branch.slice(0, -1), ...siblings, ...this.children(branch, drafts)];
     const keys = branch.map((c) => c.key);
     return { cards, active, branch: keys, line: straightLine(cards, keys, trail) };
@@ -226,7 +317,24 @@ export class Graph {
   }
 }
 
-/** What comes before the identifier of a node in its address: the references it is seen from. */
+const nameOf = (extra: Extra): string => `+${encodeURIComponent(extra.name)}`;
+
+/** Where a card goes when its address follows the one of its parent. */
+const under = (owner: Card, name: string): TreeItem => ({
+  key: `${owner.key}/${name}`,
+  parent: owner.key,
+  depth: owner.depth + 1,
+});
+
+function decode(text: string): string | undefined {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** What comes before the identifier of a node in its address: the card it is seen from. */
 export const prefixOf = (address: string): string => address.slice(0, address.lastIndexOf("/") + 1);
 
 /** Address of the text being written under a card. */
@@ -237,28 +345,11 @@ export const draftedBy = (address: string): string | null =>
   address.endsWith(`/${DRAFT}`) ? address.slice(0, -DRAFT.length - 1) : null;
 
 const draftOf = (card: Card): Card => ({
-  key: draftUnder(card.key),
-  parent: card.key,
-  depth: card.depth + 1,
+  ...under(card, DRAFT),
   kind: "draft",
   node: card.node,
   count: 0,
 });
-
-/** The way from a root to a node; a discussion goes through the node it is about. */
-function stepsTo(node: Node): Step[] {
-  const steps: Step[] = [...node.ancestors(), node];
-  const seen = new Set<Node>();
-  for (let first = steps[0]; first instanceof Discussion && first.about;) {
-    seen.add(first);
-    const above = [...first.about.ancestors(), first.about];
-    // A discussion about one of its own messages goes nowhere.
-    if (above.some((n) => seen.has(n))) break;
-    steps.unshift(...above, "discussions");
-    first = above[0];
-  }
-  return steps;
-}
 
 function straightLine(cards: readonly Card[], branch: readonly string[], trail: Trail): string[] {
   const line = [...branch];
@@ -280,12 +371,12 @@ export function remember(trail: Trail, branch: readonly string[]): Trail {
 /** The card that an arrow leads to, or `null` if there is none on that side. */
 export function neighbor(view: View, direction: Direction, trail: Trail = new Map()): Card | null {
   const { cards, active } = view;
-  const under = (parent: string | null): Card[] => cards.filter((c) => c.parent === parent);
+  const childrenOf = (parent: string | null): Card[] => cards.filter((c) => c.parent === parent);
   switch (direction) {
     case "left":
       return cards.find((c) => c.key === active.parent) ?? null;
     case "right": {
-      const children = under(active.key);
+      const children = childrenOf(active.key);
       const visited = trail.get(active.key);
       return (
         children.find((c) => c.key === visited) ??
@@ -295,7 +386,7 @@ export function neighbor(view: View, direction: Direction, trail: Trail = new Ma
       );
     }
     default: {
-      const siblings = under(active.parent);
+      const siblings = childrenOf(active.parent);
       const at = siblings.findIndex((c) => c.key === active.key);
       return siblings[direction === "up" ? at - 1 : at + 1] ?? null;
     }

@@ -50,6 +50,28 @@ test("the active card is at the center, at its real size, and the branch on one 
   expect(Math.abs((await middle(/Religion/)).y - lilith.y)).toBeLessThan(2);
 });
 
+test("a double click opens the page of a card, even if the first click moves it", async ({
+  page,
+}) => {
+  await page.waitForTimeout(500);
+  const box = (await card(page, /Science/).boundingBox())!;
+  const at = [box.x + 20, box.y + 12] as const;
+  await page.mouse.click(...at);
+  // As slow as a hand: the card is on its way to the center.
+  await page.waitForTimeout(200);
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  await expect(page.getByRole("dialog", { name: "Science" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(active(page)).toContainText("Science");
+  // On the active card too, once.
+  await active(page).locator(".mood-card__title").dblclick();
+  await expect(page.getByRole("dialog", { name: "Science" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
 test("the address keeps the active card, and Back closes a window", async ({ page }) => {
   await toLilith(page);
   const address = page.url();
@@ -254,4 +276,61 @@ test("the cards jump to their place when animations are reduced", async ({ page 
   };
   // Well before the end of the animation
   await expect.poll(offset, { timeout: 150, intervals: [20] }).toBeLessThan(2);
+});
+
+test.describe("with an app", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/?app");
+    await expect(card(page, /Demo wiki/)).toBeFocused();
+  });
+
+  test("its cards are shown among the nodes, and kept in the address", async ({ page }) => {
+    await toLilith(page);
+    await press(page, "ArrowRight", "ArrowDown");
+    await expect(active(page)).toContainText("What about Lilith?");
+    await expect(active(page)).toContainText("It is not in the repository yet.");
+    await expect(active(page).getByRole("combobox")).toHaveCount(0);
+    await page.reload();
+    await expect(card(page, "Idea: What about Lilith?")).toBeFocused();
+    // An answer of a quiz, under the flashcard
+    await press(page, "ArrowUp", "Enter");
+    await page.keyboard.type("Lilita");
+    await press(page, "Enter");
+    await expect(active(page)).toContainText("The expected answer is: Lilith");
+    await press(page, "ArrowLeft");
+    await expect(card(page, "You: Lilita, 1 child")).toBeFocused();
+    expect(page.url()).toContain("/shown/");
+    await press(page, "ArrowLeft", "ArrowLeft");
+    await expect(card(page, /: Lilith/)).toBeFocused();
+  });
+
+  test("it completes a card, with its own commands", async ({ page }) => {
+    await expect(active(page)).toContainText("Subject");
+    await press(page, "Enter");
+    const field = active(page).getByRole("combobox");
+    await expect(field).toHaveAttribute("placeholder", /^Write to the app/);
+    await page.keyboard.type("Hello");
+    await press(page, "Enter");
+    await expect(page.getByRole("alert")).toContainText("The app received: Hello");
+    await press(page, "/");
+    await expect(page.getByRole("option").first()).toContainText("/count");
+    await expect(page.getByRole("option", { name: "/remove" })).toHaveCount(0);
+    await field.fill("A text that is long enough");
+    await active(page).getByRole("button", { name: "Count its words" }).click();
+    await expect(page.getByRole("alert")).toContainText("6 word(s)");
+    await expect(field).toHaveValue("");
+  });
+
+  test("it saves the changes itself", async ({ page }) => {
+    await expect(active(page)).toContainText("0 change(s)");
+    await press(page, "/");
+    await page.keyboard.type("rename My wiki");
+    await press(page, "Enter");
+    await expect(card(page, /^Subject: My wiki/)).toBeFocused();
+    await press(page, "/");
+    await page.keyboard.type("category History");
+    await press(page, "Enter");
+    await expect(card(page, "Subject: History")).toBeFocused();
+    await expect(active(page)).toContainText("2 change(s)");
+  });
 });

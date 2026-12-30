@@ -11,6 +11,7 @@ export function NodeForm({
   parent = null,
   title = "",
   onWrite,
+  save,
   onDone,
 }: {
   /** The node to change, or else a new one is created in `parent`. */
@@ -20,6 +21,8 @@ export function NodeForm({
   title?: string;
   /** Something was written, that closing the window would lose. */
   onWrite: () => void;
+  /** Makes the change and saves it, or throws. */
+  save: (work: () => unknown, description: string) => Promise<void>;
   /** Saved, or left as it was. */
   onDone: (node: Node | null) => void;
 }) {
@@ -34,34 +37,38 @@ export function NodeForm({
   const [error, setError] = useState("");
   const id = useId();
 
-  const submit = (event: FormEvent): void => {
+  const changed = fields.filter((f) => inputs[f.name] !== before[f.name]);
+  const values = (some: readonly Field[]) =>
+    Object.fromEntries(some.map((f) => [f.name, fromInput(f, inputs[f.name]!)]));
+  const update = (node: Node): void => {
+    const { title: renamed, ...attributes } = values(changed);
+    if (Object.keys(attributes).length > 0) node.update(attributes);
+    // (Emptied, the title is the one of its folder again.)
+    if (typeof renamed === "string") node.rename(renamed);
+    else if ("title" in values(changed)) node.update({ title: undefined });
+    if (content !== node.content) node.write(content);
+  };
+  const create = (): Node => {
+    const given = fields.filter((f) => fromInput(f, inputs[f.name]!) !== undefined);
+    const attributes = values(given) as NewAttributes<NodeClass>;
+    return parent
+      ? parent.add(type, attributes, { content })
+      : repository.add(type, attributes, { content });
+  };
+  const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    const changed = fields.filter((f) => inputs[f.name] !== before[f.name]);
-    const values = (some: readonly Field[]) =>
-      Object.fromEntries(some.map((f) => [f.name, fromInput(f, inputs[f.name]!)]));
+    let written = node;
     try {
-      if (node) {
-        const { title: renamed, ...attributes } = values(changed);
-        if (Object.keys(attributes).length > 0) node.update(attributes);
-        // (Emptied, the title is the one of its folder again.)
-        if (typeof renamed === "string") node.rename(renamed);
-        else if ("title" in values(changed)) node.update({ title: undefined });
-        if (content !== node.content) node.write(content);
-        return onDone(node);
-      }
-      const given = fields.filter((f) => fromInput(f, inputs[f.name]!) !== undefined);
-      const attributes = values(given) as NewAttributes<NodeClass>;
-      const created = parent
-        ? parent.add(type, attributes, { content })
-        : repository.add(type, attributes, { content });
-      onDone(created);
+      if (node) await save(() => update(node), `Edit “${node.title}”`);
+      else await save(() => void (written = create()), `Add “${inputs.title}”`);
+      onDone(written!);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
   };
 
   return (
-    <form className="mood-form" onSubmit={submit}>
+    <form className="mood-form" onSubmit={(event) => void submit(event)}>
       {fields.map((field) => (
         <div key={field.name} className="mood-form__row">
           <label htmlFor={`${id}-${field.name}`}>

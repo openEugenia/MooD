@@ -1,5 +1,5 @@
 /** What the field of a card offers behind `/`: the methods of the node, and the nodes to add. */
-import { commandsOf, type Command } from "../commands.ts";
+import { commandsOf, type Command, type Commands } from "../commands.ts";
 import { Discussion, Message, Node, type NodeClass } from "../node.ts";
 import { withoutAccents } from "../text/words.ts";
 import { fieldsOf } from "./fields.ts";
@@ -21,22 +21,19 @@ export interface Action {
     | { kind: "edit" };
 }
 
+/** The commands of an app, by name; `null` takes away the action of the same name. */
+export type OwnCommands = Readonly<Record<string, Command | null>>;
+
 /** The actions on a node: those of its class first, then the nodes to add, then the others. */
 export function actionsOf(node: Node): Action[] {
-  const methods = [...commandsOf(node)].map(([name, command]): Action => {
-    const { description } = command;
-    const does = { kind: "command", command } as const;
-    if (command.choice === undefined)
-      return { name, description, does, ...(command.text ? { input: command.text } : {}) };
-    return { name, description, does, input: command.choice, choices: () => command.choices(node) };
-  });
+  const methods = [...commandsOf(node)].map(([name, command]) => actionOf(node, name, command));
   const own = new Set(
     // (Static attributes are inherited too: a class may have none of its own.)
     node.class
       .lineage()
       .flatMap((c) => (c.commands === Node.commands ? [] : Object.keys(c.commands))),
   );
-  const actions: Action[] = [
+  return unique([
     ...methods.filter((a) => own.has(a.name)),
     ...childClasses(node).map((type): Action => ({
       name: type.type,
@@ -48,10 +45,28 @@ export function actionsOf(node: Node): Action[] {
     ...methods.filter((a) => !own.has(a.name)),
     { name: "edit", description: "Change its text and its attributes", does: { kind: "edit" } },
     { name: "page", description: "Open its page", does: { kind: "page" } },
-  ];
-  // A method comes before a class of the same name, and a class before `/edit` and `/page`.
-  return actions.filter((a, i) => actions.findIndex((b) => b.name === a.name) === i);
+  ]);
 }
+
+/** Those of an app come first, and replace the actions of the same name. */
+export function withCommands(node: Node, own: OwnCommands, actions: readonly Action[]): Action[] {
+  const given = Object.entries(own as Commands).flatMap(([name, command]) =>
+    command && (command.available?.(node) ?? true) ? [actionOf(node, name, command)] : [],
+  );
+  return unique([...given, ...actions]).filter((a) => own[a.name] !== null);
+}
+
+function actionOf(node: Node, name: string, command: Command): Action {
+  const { description } = command;
+  const does = { kind: "command", command } as const;
+  if (command.choice === undefined)
+    return { name, description, does, ...(command.text ? { input: command.text } : {}) };
+  return { name, description, does, input: command.choice, choices: () => command.choices(node) };
+}
+
+/** A method comes before a class of the same name, and a class before `/edit` and `/page`. */
+const unique = (actions: readonly Action[]): Action[] =>
+  actions.filter((a, i) => actions.findIndex((b) => b.name === a.name) === i);
 
 /** The classes of the nodes that can be added to a node. */
 export function childClasses(node: Node): NodeClass[] {

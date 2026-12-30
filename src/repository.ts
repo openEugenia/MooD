@@ -103,6 +103,8 @@ export class Repository implements Scope {
   #revision = 0;
   readonly #listeners = new Set<() => void>();
   #notified = true;
+  /** Changes that will be undone are being made: nobody hears of them. */
+  #previewing = false;
   /** The last `save()`: two of them never write at the same time. */
   #saving: Promise<unknown> = Promise.resolve();
 
@@ -243,7 +245,7 @@ export class Repository implements Scope {
 
   #changed(): void {
     this.#revision++;
-    if (!this.#notified) return;
+    if (!this.#notified || this.#previewing) return;
     this.#notified = false;
     queueMicrotask(() => {
       this.#notified = true;
@@ -579,6 +581,24 @@ export class Repository implements Scope {
   /** What `save()` will do. */
   get changes(): FileChange[] {
     return this.#changesOf(this.#files);
+  }
+
+  /**
+   * What an operation would change in the files: it is made, then undone, and those who follow the
+   * repository see nothing of it. For an app that saves the files itself.
+   */
+  async preview(operation: () => unknown): Promise<FileChange[]> {
+    if (this.#previewing || this.changes.length > 0)
+      throw new MoodError("Other changes are not saved yet.");
+    this.#previewing = true;
+    try {
+      await operation();
+      return this.changes;
+    } finally {
+      await this.refresh({ discard: true });
+      this.#previewing = false;
+      this.#changed();
+    }
   }
 
   #changesOf(files: ReadonlyMap<string, Entry>): FileChange[] {

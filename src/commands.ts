@@ -31,12 +31,15 @@ interface CommandBase<N> {
   confirm?(node: N): string;
   /** Its result is a new node, whose text is shown while it is being written. */
   writes?: boolean;
+  /** It saves what it changes itself: a command of an app. */
+  saves?: boolean;
 }
 
 /** Runs at once. */
 interface PlainCommand<N> extends CommandBase<N> {
   text?: undefined;
   choice?: undefined;
+  suits?: undefined;
   run(node: N, call: CommandCall<undefined>): CommandResult | Promise<CommandResult>;
 }
 
@@ -45,6 +48,11 @@ interface TextCommand<N> extends CommandBase<N> {
   /** What to write, in a few words: `new title`. */
   text: string;
   choice?: undefined;
+  /**
+   * Proposes the command for a message being written that suits it better, with these words:
+   * “Extract its knowledge”, for a long text.
+   */
+  suits?(node: N, text: string): string | undefined;
   run(node: N, call: CommandCall<string>): CommandResult | Promise<CommandResult>;
 }
 
@@ -53,6 +61,7 @@ interface NodeCommand<N> extends CommandBase<N> {
   /** What to choose, in a few words: `new parent`. */
   choice: string;
   text?: undefined;
+  suits?: undefined;
   choices(node: N): readonly Node[];
   run(node: N, call: CommandCall<Node>): CommandResult | Promise<CommandResult>;
 }

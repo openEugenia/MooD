@@ -22,16 +22,16 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { runCommand, type CommandResult, type Found } from "../commands.ts";
-import { actionsOf, needsForm, rootClasses, type Action } from "../graph/actions.ts";
+import { needsForm, rootClasses, type Action } from "../graph/actions.ts";
 import {
   draftedBy,
   draftUnder,
   Graph,
   neighbor,
-  prefixOf,
   remember,
   type Card,
   type Direction,
@@ -42,13 +42,15 @@ import { labelOf } from "../graph/style.ts";
 import { Message, Node, type NodeClass } from "../node.ts";
 import type { Repository } from "../repository.ts";
 import type { SearchOptions } from "../search/search.ts";
+import { humanize } from "../text/slug.ts";
 import { readAddress, useAddress, writeAddress, type Step, type WindowName } from "./address.ts";
 import { cardLabel, CardView, type CardNode, type Task } from "./CardView.tsx";
-import { MoodContext, useMood, type Asked, type Mood, type Reading } from "./context.ts";
+import { MoodContext, useMood, type Mood, type Reading } from "./context.ts";
 import { Icon } from "./Icon.tsx";
 import { FoundNodes, Menu } from "./Menu.tsx";
 import { moveDuration, useMovingPositions } from "./motion.ts";
 import { NodeForm } from "./NodeForm.tsx";
+import { actionsFor, type CardParts } from "./parts.ts";
 import { Page } from "./Page.tsx";
 import { Confirm, Window } from "./Window.tsx";
 
@@ -68,12 +70,26 @@ export interface MoodGraphProps {
    */
   address?: string;
   onNavigate?: (address: string, step: Step) => void;
-  /** Something more in the active card of a node. */
-  renderCard?: (node: Node) => ReactNode;
+  /** For an app that shows more than the tree: a subclass of `Graph`. */
+  makeGraph?: (repository: Repository) => Graph;
+  /**
+   * What the app changes in a card. The cards are drawn again when this function is another one:
+   * keep it with `useCallback`.
+   */
+  customize?: (card: Card, active: boolean, graph: Graph) => CardParts | undefined;
+  /**
+   * Makes a change in the repository and saves it, for an app that does not call
+   * `Repository.save()`: see `Repository.preview()`.
+   */
+  apply?: (change: () => unknown, description: string) => Promise<void>;
+  /** A window of the app is open over the graph, which gets the keys back when it closes. */
+  covered?: boolean;
   /** The page of a node, instead of the one drawn from its class. */
   renderPage?: (node: Node) => ReactNode;
   /** Something more in the menu. */
   menu?: ReactNode;
+  /** The menu of the app, instead of this one. */
+  renderMenu?: (close: () => void) => ReactNode;
 }
 
 export function MoodGraph(props: MoodGraphProps) {
@@ -101,6 +117,7 @@ const ARROWS: Record<string, Direction> = {
   ArrowUp: "up",
   ArrowDown: "down",
 };
+const plainGraph = (repository: Repository): Graph => new Graph(repository);
 const NODE_TYPES = { card: CardView };
 const MIN_ZOOM = 0.1;
 
@@ -116,15 +133,19 @@ function Screen({
   autoFocus = true,
   address: givenAddress,
   onNavigate,
-  renderCard,
+  makeGraph = plainGraph,
+  customize,
+  apply,
+  covered: coveredByApp = false,
   renderPage,
   menu,
+  renderMenu,
 }: MoodGraphProps) {
   const subscribe = useCallback((f: () => void) => repository.subscribe(f), [repository]);
   const getRevision = useCallback(() => repository.revision, [repository]);
   const revision = useSyncExternalStore(subscribe, getRevision, getRevision);
   // (The nodes change in place: `revision` tells when.)
-  const graph = useMemo(() => new Graph(repository), [repository, revision]);
+  const graph = useMemo(() => makeGraph(repository), [makeGraph, repository, revision]);
 
   const [address, navigate] = useAddress(givenAddress, onNavigate);
   const place = readAddress(address);
@@ -173,23 +194,25 @@ function Screen({
           active: card.key === activeKey,
           branch: branch.has(card.key),
           task: tasks.get(card.kind === "draft" ? card.parent! : card.key),
+          parts: customize?.(card, card.key === activeKey, graph),
           revision,
         },
       ]),
     );
-  }, [view, tasks, revision]);
+  }, [view, tasks, revision, graph, customize]);
   const nodes = cards.map((card): CardNode => {
     const size = sizes.get(card.key);
     const active = card.key === activeKey;
+    const drawn = data.get(card.key)!;
     return {
       id: card.key,
       type: "card",
       position: shown.get(card.key) ?? positions.get(card.key) ?? { x: 0, y: 0 },
-      data: data.get(card.key)!,
+      data: drawn,
       selected: active,
       // Its list of commands goes over the other cards.
       zIndex: active ? 1000 : 0,
-      ariaLabel: cardLabel(card),
+      ariaLabel: cardLabel(card, drawn.parts),
       ...(active ? { domAttributes: { "aria-current": "true" } } : {}),
       ...(size ? { measured: size } : {}),
     };
@@ -279,6 +302,9 @@ function Screen({
 
   const canvas = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  // The last click chose another card; then, the second one of a double click opened its page.
+  const chosen = useRef(false);
+  const doubled = useRef(false);
   const unsent = useRef(new Map<string, string>());
   const [restored, setRestored] = useState(0);
   const latest = useRef({ view, tasks, address });
@@ -327,9 +353,6 @@ function Screen({
     if (activeKey !== undefined && place.card !== activeKey)
       navigate(writeAddress({ card: activeKey, window: place.window }), "switch");
   }, [activeKey, place.card, place.window, navigate]);
-  useEffect(() => {
-    if (autoFocus && document.activeElement === document.body) focusCard();
-  }, [autoFocus, focusCard]);
   // Leaving the graph stops what the AI is writing.
   useEffect(
     () => () => {
@@ -339,13 +362,22 @@ function Screen({
   );
 
   // A window gives the keys back to the graph when it closes.
-  const covered = place.window !== null || overlay !== null;
+  const covered = place.window !== null || overlay !== null || coveredByApp;
   const wasCovered = useRef(covered);
   useEffect(() => {
     if (wasCovered.current && !covered) focusCard();
     wasCovered.current = covered;
   }, [covered, focusCard]);
+  // What had the keys goes away with the previous card, or has already gone.
+  useEffect(() => {
+    if (!autoFocus || covered) return;
+    const focused = document.activeElement;
+    const card = canvas.current?.contains(focused) && focused?.closest(".react-flow__node");
+    const elsewhere = card && card.getAttribute("data-id") !== activeKey;
+    if (elsewhere || focused === document.body) focusCard();
+  }, [autoFocus, activeKey, covered, focusCard]);
 
+  const hasPage = view?.active.kind === "node" || view?.active.kind === "extra";
   const openWindow = (window: WindowName): void => {
     if (activeKey !== undefined) goTo(activeKey, "open", window);
   };
@@ -375,7 +407,7 @@ function Screen({
       // An empty field gets the `/`, and its list of commands.
       if (key === "/" && area.value === "") return;
     } else if (key === " ") {
-      if (view.active.kind === "node") openWindow("page");
+      if (hasPage) openWindow("page");
     } else if (key === "Escape") {
       mood.stop(view.active.key);
     } else if (key.toLowerCase() === "m") setOverlay({ kind: "menu" });
@@ -390,7 +422,20 @@ function Screen({
   const tell = useCallback((cause: unknown) => {
     setNotice({ text: cause instanceof Error ? cause.message : String(cause), error: true });
   }, []);
-  const change = useCallback(
+  /** Makes a change and saves it, or throws. */
+  const save = useCallback(
+    async (work: () => unknown, description: string): Promise<void> => {
+      if (apply) return apply(work, description);
+      try {
+        await work();
+      } finally {
+        // What was done before a failure is kept too.
+        if (editable) await repository.save();
+      }
+    },
+    [repository, editable, apply],
+  );
+  const attempt = useCallback(
     async (work: () => unknown): Promise<boolean> => {
       setNotice(null);
       try {
@@ -399,32 +444,30 @@ function Screen({
       } catch (cause) {
         tell(cause);
         return false;
-      } finally {
-        // What was done before a failure is kept too.
-        if (editable) await repository.save().catch(tell);
       }
     },
-    [repository, editable, tell],
+    [tell],
   );
-
-  /** The address of a node, seen from the same references as the card where it was asked. */
-  const addressNear = useCallback(
-    (node: Node, key: string): string => {
-      const now = new Graph(repository);
-      const own = now.addressOf(node);
-      const near = prefixOf(key) + own;
-      return now.branch(near) ? near : own;
-    },
+  const change = useCallback(
+    (work: () => unknown, description: string) => attempt(() => save(work, description)),
+    [attempt, save],
+  );
+  /** A node as it is now: an app may have read the files again to save them. */
+  const latestOf = useCallback(
+    (node: Node): Node | undefined => (node.repository ? node : repository.get(node.id)),
     [repository],
   );
 
-  /** Runs something that takes time on a card, and shows its result unless the user has left. */
+  /**
+   * Runs something that takes time on a card, and shows its result unless the user has left.
+   * Returns `null` if it failed or was stopped.
+   */
   const perform = useCallback(
     async (
-      on: Asked,
-      { name, writes = false }: { name: string; writes?: boolean },
+      on: Card,
+      { name, writes = false, saves = false }: { name: string; writes?: boolean; saves?: boolean },
       work: (call: { signal: AbortSignal; show: (text: string) => void }) => unknown,
-    ): Promise<Node | null> => {
+    ): Promise<{ node?: Node } | null> => {
       if (latest.current.tasks.has(on.key)) {
         setNotice({ text: `“${on.node.title}” is still busy.`, error: false });
         return null;
@@ -441,9 +484,10 @@ function Screen({
       const task: Running = { name, writes, text: "", controller };
       update(task);
       const from = writes ? draftUnder(on.key) : on.key;
+      const above = latest.current.view?.branch ?? [];
       if (writes) go(from);
       let result: CommandResult;
-      const done = await change(async () => {
+      const run = async (): Promise<void> => {
         try {
           result = (await work({
             signal,
@@ -452,11 +496,17 @@ function Screen({
         } catch (cause) {
           if (!signal.aborted) throw cause;
         }
-      });
+      };
+      const done = await (saves
+        ? attempt(run)
+        : change(run, `${humanize(name)} “${on.node.title}”`));
       update(null);
       // (A page or a form opened in the meantime stays open.)
       const { view: now, address: shown } = latest.current;
-      const stays = now?.active.key === from && readAddress(shown).window === null;
+      const active = now?.active.key ?? "";
+      // (Its card may be gone, and the nearest one that is left is active.)
+      const gone = above.includes(active) && !makeGraph(repository).branch(on.key);
+      const stays = (active === from || gone) && readAddress(shown).window === null;
       if (!done || signal.aborted) {
         if (stays) go(on.key);
         return null;
@@ -464,16 +514,19 @@ function Screen({
       if (typeof result === "string") setNotice({ text: result, error: false });
       else if (result instanceof Node) {
         // (It may be gone, if the user deleted it in the meantime.)
-        if (stays && result.repository) go(addressNear(result, on.key));
-        return result;
+        const node = latestOf(result);
+        if (stays && node) go(makeGraph(repository).addressNear(node, on.key));
+        return node ? { node } : {};
       } else if (result) setOverlay({ kind: "found", title: `/${name}`, found: result });
-      return null;
+      return {};
     },
-    [change, go, addressNear],
+    [attempt, change, go, latestOf, makeGraph, repository],
   );
 
+  /** Asks for the answer to a message that was just written from a card. */
+  const askForAnswer = useRef<(written: Node, from: Card) => void>(() => undefined);
   const act = useCallback(
-    (on: Asked, action: Action, input: string | Node): void => {
+    (on: Card, action: Action, input: string | Node): void => {
       const { does } = action;
       if (does.kind === "page" || does.kind === "edit") return goTo(on.key, "open", does.kind);
       if (does.kind === "add") {
@@ -481,7 +534,7 @@ function Screen({
         const title = String(input);
         if (title === "" || needsForm(type))
           return setOverlay({ kind: "add", type, parent: on.node, title });
-        void perform(on, action, () => on.node.add(type, { title }));
+        void perform(on, { name: action.name }, () => on.node.add(type, { title }));
         return;
       }
       const { command } = does;
@@ -489,18 +542,20 @@ function Screen({
         ...(reading.everything ? { scope: repository } : {}),
         ...(reading.kinds ? { kinds: reading.kinds } : {}),
       };
-      const run = (): void =>
-        void perform(on, { name: action.name, writes: command.writes ?? false }, (call) =>
+      const run = async (): Promise<void> => {
+        const done = await perform(on, { ...command, name: action.name }, (call) =>
           runCommand(command, on.node, { ...call, reading: scope, input }),
         );
+        if (done?.node) askForAnswer.current(done.node, on);
+      };
       const question = command.confirm?.(on.node);
-      if (question === undefined) return run();
+      if (question === undefined) return void run();
       setOverlay({
         kind: "confirm",
         question,
         onAnswer: (yes) => {
           setOverlay(null);
-          if (yes) run();
+          if (yes) void run();
         },
       });
     },
@@ -508,22 +563,29 @@ function Screen({
   );
 
   const say = useCallback(
-    async (on: Asked, message: string): Promise<void> => {
-      const group = on.key.endsWith("/discussions");
-      const said = await perform(on, { name: "say" }, () =>
-        group ? on.node.discuss(message) : on.node.say(message),
-      );
+    async (on: Card, message: string): Promise<void> => {
+      const own = customize?.(on, true, graph)?.field?.say;
+      const said = await perform(on, { name: "say", saves: own !== undefined }, (call) => {
+        if (own) return own(message, call);
+        return on.group ? on.node.discuss(message) : on.node.say(message);
+      });
       if (!said) {
         // It can be corrected and sent again.
         unsent.current.set(on.key, message);
         return setRestored((n) => n + 1);
       }
-      const answer = actionsOf(said).find((a) => a.name === "answer");
-      if (said instanceof Message && answer)
-        act({ key: addressNear(said, on.key), node: said }, answer, "");
+      if (said.node) askForAnswer.current(said.node, on);
     },
-    [perform, act, addressNear],
+    [perform, customize, graph],
   );
+  askForAnswer.current = (written, from) => {
+    if (!(written instanceof Message) || written.id === from.node.id) return;
+    const now = makeGraph(repository);
+    const card = now.branch(now.addressNear(written, from.key))?.at(-1);
+    const actions = card ? actionsFor(card, customize?.(card, true, now), editable) : [];
+    const answer = actions.find((a) => a.name === "answer");
+    if (card && answer) act(card, answer, "");
+  };
 
   const mood = useMemo(
     (): Mood => ({
@@ -547,7 +609,6 @@ function Screen({
       restored,
       field,
       focusCard,
-      renderCard,
     }),
     [
       repository,
@@ -562,13 +623,26 @@ function Screen({
       act,
       change,
       focusCard,
-      renderCard,
     ],
   );
 
   // -------------------------------------------------------------------------
   // Drawing
   // -------------------------------------------------------------------------
+
+  /**
+   * The second click of a double click whose first one chose a card: this card is on its way to the
+   * center, and something else is under the pointer.
+   */
+  const onSecondClick = (event: ReactMouseEvent): void => {
+    const second = event.detail === 2 && chosen.current;
+    chosen.current = false;
+    doubled.current = second;
+    if (!second) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (hasPage) openWindow("page");
+  };
 
   const closeOverlay = (): void => setOverlay(null);
   const closeWindow = (): void => {
@@ -579,7 +653,24 @@ function Screen({
   return (
     <MoodContext value={mood}>
       <div className="mood">
-        <div className="mood-canvas" ref={canvas} tabIndex={-1} onKeyDown={onKeyDown}>
+        <div
+          className="mood-canvas"
+          ref={canvas}
+          tabIndex={-1}
+          onKeyDown={onKeyDown}
+          onClickCapture={onSecondClick}
+          onDoubleClickCapture={(event) => {
+            if (!doubled.current) return;
+            doubled.current = false;
+            event.stopPropagation();
+          }}
+          onFocus={({ target }) => {
+            // The user chose something else. (A window that closes gives the keys back to the
+            // card that had them, which may be about to go away.)
+            if (target.closest("input, textarea, select, button, a, summary"))
+              awaited.current = null;
+          }}
+        >
           {view ? (
             <ReactFlow<CardNode>
               nodes={nodes}
@@ -587,11 +678,13 @@ function Screen({
               nodeTypes={NODE_TYPES}
               onNodesChange={onNodesChange}
               onNodeClick={(event, { id }) => {
-                if (id !== activeKey) go(id);
-                else if (!(event.target as Element).closest(".mood-card__body")) focusCard();
+                if (id !== activeKey) {
+                  chosen.current = true;
+                  go(id);
+                } else if (!(event.target as Element).closest(".mood-card__body")) focusCard();
               }}
               onNodeDoubleClick={(event) => {
-                if (node && !(event.target as Element).closest(".mood-card__body, button"))
+                if (hasPage && !(event.target as Element).closest(".mood-card__body, button"))
                   openWindow("page");
               }}
               onMoveStart={(event) => {
@@ -649,10 +742,8 @@ function Screen({
                 node={node}
                 type={node.class}
                 onWrite={() => setWriting(true)}
-                onDone={(changed) => {
-                  closeWindow();
-                  if (changed) void change(() => undefined);
-                }}
+                save={save}
+                onDone={closeWindow}
               />
             ) : (
               (renderPage?.(node) ?? (
@@ -663,7 +754,7 @@ function Screen({
         )}
         {overlay?.kind === "menu" && (
           <Window title="Menu" onClose={closeOverlay}>
-            <Menu>{menu}</Menu>
+            {renderMenu ? renderMenu(closeOverlay) : <Menu>{menu}</Menu>}
           </Window>
         )}
         {overlay?.kind === "found" && (
@@ -685,11 +776,11 @@ function Screen({
               parent={overlay.parent}
               title={overlay.title}
               onWrite={() => setWriting(true)}
-              onDone={(added) => {
+              save={save}
+              onDone={(written) => {
                 closeOverlay();
-                if (!added) return;
-                void change(() => undefined);
-                go(addressNear(added, activeKey ?? ""));
+                const added = written && latestOf(written);
+                if (added) go(makeGraph(repository).addressNear(added, activeKey ?? ""));
               }}
             />
           </Window>

@@ -26,9 +26,10 @@
   color: var(--mood-ink);
   font: 0.875rem/1.4 var(--mood-font);
 }
-.mood *,
-.mood *::before,
-.mood *::after {
+/* (`:where`: the styles of an app apply to what it puts in the cards.) */
+:where(.mood) *,
+:where(.mood) *::before,
+:where(.mood) *::after {
   box-sizing: border-box;
 }
 .mood-canvas {
@@ -36,28 +37,21 @@
   inset: 0;
   outline: none;
 }
-.mood p,
-.mood ul,
-.mood dl,
-.mood h2,
-.mood h3 {
+:where(.mood) :is(p, ul, dl, h2, h3) {
   margin: 0;
 }
-.mood button,
-.mood input,
-.mood select,
-.mood textarea {
+:where(.mood) :is(button, input, select, textarea) {
   color: inherit;
   font: inherit;
 }
-.mood button {
+:where(.mood) button {
   cursor: pointer;
 }
-.mood button:disabled {
+:where(.mood) button:disabled {
   cursor: default;
   opacity: 0.45;
 }
-.mood a {
+:where(.mood) a {
   color: var(--mood-main);
 }
 .mood :focus-visible {
@@ -94,6 +88,11 @@
   --xy-edge-stroke: var(--mood-line);
   --xy-edge-stroke-width: 1.5;
   --xy-attribution-background-color: transparent;
+}
+/* (A page often limits the width of its pictures.) */
+.mood .react-flow__edges svg,
+.mood .react-flow__background {
+  max-width: none;
 }
 .mood .react-flow__node {
   cursor: pointer;
@@ -224,6 +223,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* (A page often makes its pictures blocks.) */
+.mood-card :is(.mood-card__kind, .mood-card__title) svg {
+  display: inline;
+  vertical-align: -0.15em;
+}
 .mood-card__visibility {
   display: inline-flex;
   padding: 0;
@@ -239,7 +243,7 @@
   -webkit-line-clamp: 3;
 }
 .mood-card.is-active .mood-card__title {
-  -webkit-line-clamp: unset;
+  display: block;
 }
 .mood-card__contents {
   color: var(--mood-soft);
@@ -325,10 +329,17 @@
   color: var(--mood-soft);
   opacity: 1;
 }
-.mood-field button {
+.mood-field__box button {
   padding: 0.35rem 0.5rem;
   border: 0;
   background: none;
+}
+.mood-field__offer {
+  margin-top: 0.4rem;
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.4rem;
+  background: var(--mood-raised);
 }
 .mood-field__hint {
   color: var(--mood-soft);
