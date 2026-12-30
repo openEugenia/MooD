@@ -320,19 +320,31 @@ pnpm build
 
 The benchmark compares the searches, alone and together, on [25 questions](benchmark/questions.yaml) about [an imaginary island](benchmark/corpus.md). Since the island does not exist, a model cannot answer from what it already knows. For each combination, the report gives the share of the right nodes that were found, the share of right answers, and the number of tokens that the models read.
 
-```sh
-pnpm benchmark
-```
+Results on 30 December 2026, with `mistral-small-latest` and `mistral-embed`:
 
-Without a model, only the search by keywords runs. It finds 61% of the nodes: all of them when the question uses the words of the notes, a third when it uses other words, and none when it is in another language. The other searches have not been measured with a real model yet.
+| Search | Nodes found | Right answers | Tokens read per question |
+|---|--:|--:|--:|
+| Keywords | 61% | 61% | 327 |
+| Meaning | 93% | 88% | 436 |
+| Tree | 55% | 57% | 1,630 |
+| Keywords + meaning | 85% | 82% | 430 |
+| Keywords + tree | 98% | 93% | 1,758 |
+| Meaning + tree | 100% | 93% | 2,328 |
+| All three | 100% | 93% | 2,329 |
 
-To measure them, give a model behind an API compatible with the one of OpenAI (Mistral, Ollama, vLLM and others). The whole benchmark sends several hundred requests.
+- **By meaning alone is the best value**: nearly the best answers, for a quarter of the tokens of the best combinations, or less.
+- **Reading the tree completes another search, but does not replace one.** Alone, it misses the branches whose description does not mention the subject. With another search, the AI starts from good candidates and finds almost everything.
+- **Keywords depend on the words of the question.** They find everything when the question uses those of the notes, a third when it uses others, and nothing when it is in another language.
+
+These figures give an order of magnitude. Each search was run once, one question counts for 4 points, and the corpus only has 63 short notes. The descriptions of its categories were written by hand and are brief: more detailed ones, written by an AI, could help the search that reads the tree. The prompt for answers was slightly changed after this measure; the search by meaning, measured again, gave the same scores.
+
+To run the benchmark, give models behind an API compatible with the one of OpenAI (Mistral, Ollama, vLLM and others). It sends about 600 requests. Without a model, only the search by keywords runs.
 
 ```sh
 MOOD_API_URL=http://localhost:11434/v1 MOOD_MODEL=… MOOD_EMBEDDING_MODEL=… pnpm benchmark
 ```
 
-The key of an online service goes in `MOOD_API_KEY`. The same measures can be run on another repository, with other questions, by calling `runBenchmark` from `@openeugenia/mood/benchmark`.
+The key of an online service goes in `MOOD_API_KEY`, and `MOOD_SEARCHES=meaning,keywords+tree` only measures these two combinations. The same measures can be run on another repository, with other questions, by calling `runBenchmark` from `@openeugenia/mood/benchmark`.
 
 ## Files and git
 
@@ -689,7 +701,7 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 
 1. **Core library** (done): `Node`, `Discussion` and `Message`, with reading, writing and validating Markdown files.
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
-3. **Search** (done, except for the measures with a model): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
+3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface**: the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.
 6. **Imports** between repositories.
