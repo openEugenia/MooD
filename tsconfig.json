@@ -25,5 +25,5 @@
       "@openeugenia/mood/react": ["./src/react/index.ts"]
     }
   },
-  "include": ["src", "test", "examples", "benchmark", "demo", "e2e"]
+  "include": ["src", "test", "examples", "benchmark", "demo", "page", "e2e"]
 }

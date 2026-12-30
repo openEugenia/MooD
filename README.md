@@ -22,6 +22,8 @@ Note-taking tools already cover part of this: Obsidian has YAML properties and l
 
 **Status:** this document is the specification of MooD, and what it describes is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, the [interface](#the-interface), and the [imports](#modularity) from other repositories. The package is not on npm yet.
 
+The [page of the project](https://openeugenia.github.io/MooD/) shows the interface on a small example, beside the file of the active card: a change of one appears in the other.
+
 [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on MooD: each of its wikis is a MooD repository. It is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
 ## Core classes: Node, Discussion and Message
@@ -403,7 +405,8 @@ pnpm test
 pnpm typecheck
 pnpm build
 pnpm demo      # The interface, on the repositories of examples/
-pnpm test:e2e  # The interface, tested in a browser
+pnpm page      # The page of the project, from page/
+pnpm test:e2e  # The interface and the page, tested in a browser
 ```
 
 ### Benchmark
@@ -876,7 +879,7 @@ Eugenia uses the files, the graph, the cards, the navigation and the imports des
 4. **Interface** (done): the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD** (done): the wikis of Eugenia are MooD repositories, the existing ones are converted, and the parts that both projects share have moved to MooD.
 6. **Imports** (done): nodes are copied from one repository to another, and the changes of their source are offered.
-7. **Landing page**, in the `page/` folder, published with GitHub Pages.
+7. **Landing page** (done): the [page of the project](https://openeugenia.github.io/MooD/), in the `page/` folder, published with GitHub Pages.
 
 Much of Eugenia has moved into MooD, which makes Eugenia simpler and the shared parts reusable:
 

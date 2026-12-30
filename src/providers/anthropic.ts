@@ -193,9 +193,10 @@ function textOf(message: BetaMessage): string {
 function checkStop<M extends BetaMessage>(message: M): M {
   if (message.stop_reason === "refusal") {
     const details = message.stop_details;
+    const why = details?.type === "refusal" ? details.explanation : null;
     throw new ProviderError(
       "refusal",
-      `The model refused to process this request${details?.explanation ? `: ${details.explanation}` : "."}`,
+      `The model refused to process this request${why ? `: ${why}` : "."}`,
     );
   }
   return message;
