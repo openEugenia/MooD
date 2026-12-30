@@ -35,5 +35,7 @@ export {
   relativePath,
 } from "./paths.ts";
 export { humanize, slugify, uniqueName } from "./slug.ts";
+export { paragraphs, splitText } from "./split.ts";
 export { timestamp } from "./time.ts";
 export { isUlid, ulid } from "./ulid.ts";
+export { backedBy } from "./words.ts";

@@ -2,7 +2,10 @@
 import { z } from "zod";
 import { AiError } from "./errors.ts";
 
-/** A model chosen by the user. MooD depends on no provider: the application gives this object. */
+/**
+ * A model chosen by the user. The application gives this object: its own, or the one that
+ * `@openeugenia/mood/providers` makes for Claude, for a local model, or for a compatible service.
+ */
 export interface AiProvider {
   /** Name of the model, stored with what it writes. */
   readonly model: string;
@@ -129,13 +132,60 @@ export interface Embedder {
   /** Name of the model, stored with the embeddings: two models cannot be compared. */
   readonly model: string;
   /** Returns the vector of each text, in the same order. */
-  embed(texts: string[]): Promise<number[][]>;
+  embed(texts: string[], signal?: AbortSignal): Promise<number[][]>;
 }
 
-export async function embedTexts(embedder: Embedder, texts: string[]): Promise<number[][]> {
+export interface EmbedTextsOptions {
+  /** The user may stop the requests. */
+  signal?: AbortSignal;
+  /** Called after each request, with the number of texts already done. */
+  onProgress?: (progress: { done: number; total: number }) => void;
+}
+
+/** The vectors of texts, in the same order, in as many requests as needed. */
+export async function embedTexts(
+  embedder: Embedder,
+  texts: readonly string[],
+  options: EmbedTextsOptions = {},
+): Promise<number[][]> {
+  const vectors: number[][] = [];
+  // Some providers refuse an empty text.
+  const written = texts.map((text) => text.trim() || "(empty)");
+  for (const batch of batches(written, (text) => text)) {
+    vectors.push(...(await embedBatch(embedder, batch, options.signal)));
+    options.onProgress?.({ done: vectors.length, total: texts.length });
+  }
+  return vectors;
+}
+
+/** At most 32 texts and 40,000 characters in a request (about 10,000 tokens). */
+export function batches<T>(items: readonly T[], textOf: (item: T) => string): T[][] {
+  const out: T[][] = [];
+  let size = 0;
+  for (const item of items) {
+    const { length } = textOf(item);
+    const batch = out.at(-1);
+    if (!batch || batch.length >= 32 || size + length > 40_000) {
+      out.push([item]);
+      size = length;
+    } else {
+      batch.push(item);
+      size += length;
+    }
+  }
+  return out;
+}
+
+/** The vectors of the texts of one request. */
+export async function embedBatch(
+  embedder: Embedder,
+  texts: string[],
+  signal?: AbortSignal,
+): Promise<number[][]> {
   let vectors: number[][];
   try {
-    vectors = await embedder.embed(texts);
+    signal?.throwIfAborted();
+    vectors = await embedder.embed(texts, signal);
   } catch (cause) {
     throw failure(embedder.model, cause);
   }
@@ -148,8 +198,9 @@ export async function embedTexts(embedder: Embedder, texts: string[]): Promise<n
   return vectors;
 }
 
+/** (An error that a provider already explains is left as it is.) */
 function failure(model: string, cause: unknown): AiError {
+  if (cause instanceof AiError) return cause;
   const message = cause instanceof Error ? cause.message : String(cause);
-  const reason = cause instanceof AiError ? cause.reason : "failed";
-  return new AiError(`${model} did not answer: ${message}`, { cause, reason });
+  return new AiError(`${model} did not answer: ${message}`, { cause });
 }

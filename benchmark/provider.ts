@@ -1,6 +1,7 @@
 /**
- * Models behind an API compatible with the one of OpenAI: Mistral, Ollama, vLLM, OpenAI… This file
- * is only used by the benchmark. It is not a part of the library, which depends on no provider.
+ * Models behind an API compatible with the one of OpenAI: Mistral, Ollama, vLLM, OpenAI… The
+ * benchmark does not use `@openeugenia/mood/providers`: it asks for the same answer each time
+ * (temperature 0), and its requests stay as they were for the results already published.
  */
 import { AiError, type AiProvider, type Embedder } from "@openeugenia/mood";
 

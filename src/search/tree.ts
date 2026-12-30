@@ -7,6 +7,17 @@ import { z } from "zod";
 import { requestAi, type AiProvider } from "../ai.ts";
 import type { Node } from "../node.ts";
 import { truncate } from "../text/markdown.ts";
+import type { SearchOptions } from "./search.ts";
+
+/** Where the nodes are. By default, in the tree of the folders. */
+export interface Places {
+  /** What a node contains. */
+  below(node: Node): readonly Node[];
+  /** The nodes that contain it, from the top. */
+  above(node: Node): readonly Node[];
+}
+
+const FOLDERS: Places = { below: (node) => node.children, above: (node) => node.ancestors() };
 
 const ChoiceSchema = z.object({
   open: z.array(z.number()),
@@ -34,15 +45,17 @@ export async function searchTree(
   query: string,
   nodes: readonly Node[],
   found: readonly Node[],
-  maxRequests: number,
+  options: Pick<SearchOptions, "maxRequests" | "places" | "signal" | "onStep"> = {},
 ): Promise<Node[]> {
+  const { maxRequests = 12, places = FOLDERS, signal, onStep } = options;
   const scope = new Set(nodes);
-  const below = (node: Node): Node[] => node.children.filter((child) => scope.has(child));
+  const below = (node: Node): Node[] => places.below(node).filter((child) => scope.has(child));
   const opened = new Set<Node>();
   const answers: Node[] = [];
   const helps: Node[] = [];
 
-  let level = nodes.filter((node) => !node.parent || !scope.has(node.parent));
+  const contained = new Set(nodes.flatMap(below));
+  let level = nodes.filter((node) => !contained.has(node));
   const [top] = level;
   if (top && level.length === 1) {
     opened.add(top);
@@ -58,13 +71,17 @@ export async function searchTree(
     const next: Node[] = [];
     const choices = await Promise.all(
       pages.map((page) => {
-        const list = describePage(page, (node) => !opened.has(node) && below(node).length > 0);
+        const canOpen = (node: Node): boolean => !opened.has(node) && below(node).length > 0;
+        const list = describePage(page, places, canOpen);
         return requestAi(provider, {
           prompt: `${PROMPT}\n\n<question>\n${query}\n</question>\n\n<nodes>\n${list}\n</nodes>`,
           output: ChoiceSchema,
+          ...(signal ? { signal } : {}),
         });
       }),
     );
+    const known = new Set([...answers, ...helps]);
+    const opening: Node[] = [];
     choices.forEach(({ keep, open }, p) => {
       const page = pages[p]!;
       for (const { number, relevance } of keep) {
@@ -75,9 +92,13 @@ export async function searchTree(
         const node = page[number - 1];
         if (!node || opened.has(node)) continue;
         opened.add(node);
+        opening.push(node);
         next.push(...below(node).filter((child) => !shown.has(child)));
       }
     });
+    const kept = [...new Set([...answers, ...helps])].filter((node) => !known.has(node));
+    if (kept.length > 0) onStep?.({ kind: "kept", nodes: kept });
+    if (opening.length > 0) onStep?.({ kind: "opened", nodes: opening });
     for (const node of next) shown.add(node);
     level = next;
   }
@@ -85,12 +106,16 @@ export async function searchTree(
 }
 
 /** The nodes, numbered, after the place where they are. */
-function describePage(page: readonly Node[], canOpen: (node: Node) => boolean): string {
+function describePage(
+  page: readonly Node[],
+  places: Places,
+  canOpen: (node: Node) => boolean,
+): string {
   const length = page.length > 20 ? 150 : 300;
   const lines: string[] = [];
   let place: string | undefined;
   page.forEach((node, i) => {
-    const here = placeOf(node);
+    const here = placeOf(node, places);
     if (here !== place) lines.push(`In ${here || "the repository"}:`);
     place = here;
     const kind = canOpen(node) ? `${node.type}, can be opened` : node.type;
@@ -102,9 +127,9 @@ function describePage(page: readonly Node[], canOpen: (node: Node) => boolean): 
 }
 
 /** The titles of the nodes that contain this one. */
-export function placeOf(node: Node): string {
-  return node
-    .ancestors()
+export function placeOf(node: Node, places: Places = FOLDERS): string {
+  return places
+    .above(node)
     .map((ancestor) => ancestor.title)
     .join(" › ");
 }

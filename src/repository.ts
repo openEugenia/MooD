@@ -18,6 +18,7 @@ import {
   type Scope,
   type Visibility,
 } from "./node.ts";
+import { publicationOf, type Publication, type PublicationOptions } from "./publish.ts";
 import {
   EMBEDDING_FILE,
   embedNodes,
@@ -333,6 +334,11 @@ export class Repository implements Scope {
     return paths;
   }
 
+  /** Every file, with the changes that are not saved. */
+  files(): string[] {
+    return [...this.#files.keys()];
+  }
+
   /** Text of a Markdown file, with the changes that are not saved. */
   read(path: string): string | undefined {
     const entry = this.#files.get(path);
@@ -351,6 +357,14 @@ export class Repository implements Scope {
   /** Checks every node: attributes, places, references, links and rules. */
   validate(): Problem[] {
     return validateRepository(this);
+  }
+
+  /**
+   * The files of the public repository: the public nodes, without a trace of the others. Nothing
+   * is written: the app puts these files where everyone can read them.
+   */
+  publication(options: PublicationOptions = {}): Publication {
+    return publicationOf(this, options);
   }
 
   /** Nodes whose description is to write again, the deepest first. */

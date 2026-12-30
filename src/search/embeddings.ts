@@ -3,7 +3,7 @@
  * `_embedding.json` file. Each number is stored on 8 bits: four times less space, for nearly the
  * same ranking.
  */
-import { embedTexts, type Embedder } from "../ai.ts";
+import { batches, embedBatch, type Embedder, type EmbedTextsOptions } from "../ai.ts";
 import { derivedStatus, fingerprint, type DerivedStatus, type Fingerprints } from "../derived.ts";
 import type { Node } from "../node.ts";
 import type { Repository } from "../repository.ts";
@@ -53,13 +53,11 @@ export async function embeddingStatus(
   return derivedStatus({ text, ...stored }, { [node.id]: await fingerprint(text) });
 }
 
-export interface EmbedOptions {
+export interface EmbedOptions extends EmbedTextsOptions {
   /** By default, the one of the repository. */
   embedder?: Embedder;
   /** Also computes the embeddings that are up to date. */
   force?: boolean;
-  /** Called after each request, with the number of nodes already done. */
-  onProgress?: (progress: { done: number; total: number }) => void;
 }
 
 /** Computes the embeddings that are missing or stale (all of them with `force`): their number. */
@@ -76,10 +74,11 @@ export async function embedNodes(
     if (isWanted && status !== "empty") todo.push({ node, text: embeddedText(node) });
   }
   let done = 0;
-  for (const batch of batches(todo)) {
-    const vectors = await embedTexts(
+  for (const batch of batches(todo, (item) => item.text)) {
+    const vectors = await embedBatch(
       embedder,
       batch.map((item) => item.text),
+      options.signal,
     );
     for (const [i, { node, text }] of batch.entries()) {
       if (node.repository !== repository) continue; // deleted in the meantime
@@ -92,23 +91,6 @@ export async function embedNodes(
     options.onProgress?.({ done, total: todo.length });
   }
   return done;
-}
-
-/** At most 32 texts and 40,000 characters in a request (about 10,000 tokens). */
-function batches<T extends { text: string }>(items: readonly T[]): T[][] {
-  const out: T[][] = [];
-  let size = 0;
-  for (const item of items) {
-    const batch = out.at(-1);
-    if (!batch || batch.length >= 32 || size + item.text.length > 40_000) {
-      out.push([item]);
-      size = item.text.length;
-    } else {
-      batch.push(item);
-      size += item.text.length;
-    }
-  }
-  return out;
 }
 
 /** The nodes that have an embedding made by this model, the closest to the vector first. */

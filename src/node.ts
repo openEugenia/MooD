@@ -158,6 +158,18 @@ export class Node {
   static order_by: string | undefined = undefined;
   /** False for nodes that searches leave out, with everything they contain. */
   static searched = true;
+  /**
+   * True for a node that only groups others, such as a library: they can be public while it is
+   * private.
+   */
+  static only_groups = false;
+  /** Attributes that are never published, nor the attached files that they name. */
+  static personal: readonly string[] = [];
+  /**
+   * Attributes that are published when the node is private, so that public nodes can cite it. By
+   * default, nothing is.
+   */
+  static record: readonly string[] = [];
   static style: Style = { shape: "card", field: "Start a discussion" };
   /** Text proposed for a new node, in the interface. */
   static template = "";
@@ -394,6 +406,14 @@ export class Node {
     const { visibility } = this.attributes;
     if (visibility === "public" || visibility === "private") return visibility;
     return this.parent?.visibility ?? "private";
+  }
+
+  /** True if everyone can see it: it is public, and so are the nodes that contain it. */
+  get is_public(): boolean {
+    return (
+      this.visibility === "public" &&
+      this.ancestors().every((n) => n.visibility === "public" || n.class.only_groups)
+    );
   }
 
   /** What the node is about, in a few sentences: written by `describe()`, or else its beginning. */
@@ -889,9 +909,9 @@ export class Message extends Node {
    * in the text, and listed in `based_on`.
    */
   async answer(options: SearchOptions & WritingOptions = {}): Promise<Message> {
-    const { ai } = this.attached();
+    const { ai = this.attached().ai } = options;
     if (!ai) throw new AiError("Answering a message needs a model.");
-    const { onText: _onText, signal: _signal, ...searching } = options;
+    const { onText: _, ...searching } = options;
     const { discussion } = this;
     const about = discussion?.about;
     const thread = this.thread();
@@ -946,6 +966,11 @@ export class Discussion extends Node {
   /** Private unless it says otherwise, even about a public node. */
   override get visibility(): Visibility {
     return this.attributes.visibility === "public" ? "public" : "private";
+  }
+
+  /** Its description, or else the beginning of its first message. */
+  override get description(): string {
+    return super.description || (this.messages[0]?.description ?? "");
   }
 
   /** The messages that start it. Each one contains its replies. */

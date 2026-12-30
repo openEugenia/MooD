@@ -38,3 +38,22 @@ export function words(text: string): string[] {
   });
   return [...(plain.replace(UNSPACED_RUNS, " ").match(/[\p{L}\p{N}]+/gu) ?? []), ...pairs];
 }
+
+/** Words that carry meaning, reduced to their first five letters. */
+function stems(text: string): string[] {
+  return words(text)
+    .filter((w) => isUnspaced(w) || (/^\p{L}{4}/u.test(w) && !STOP_WORDS.has(w)))
+    .map((w) => w.slice(0, 5));
+}
+
+/**
+ * Tells how much a source backs a text: the share of its words that are in the source, from 0 to 1.
+ * What was drawn from the source reuses its words; what a model recalls shares few of them.
+ */
+export function backedBy(source: string): (text: string) => number {
+  const known = new Set(stems(source));
+  return (text) => {
+    const own = stems(text);
+    return own.length === 0 ? 1 : own.filter((stem) => known.has(stem)).length / own.length;
+  };
+}

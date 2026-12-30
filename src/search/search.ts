@@ -1,11 +1,11 @@
 /** Hybrid search: by keywords, by meaning and by reading the tree, alone or together. */
-import { embedTexts } from "../ai.ts";
+import { embedTexts, type AiProvider, type Embedder } from "../ai.ts";
 import { AiError, MoodError } from "../errors.ts";
 import type { Node, Scope } from "../node.ts";
 import type { Repository } from "../repository.ts";
 import { rankByMeaning } from "./embeddings.ts";
 import { searchByKeywords } from "./keywords.ts";
-import { searchTree } from "./tree.ts";
+import { searchTree, type Places } from "./tree.ts";
 
 /**
  * `keywords`: the words of the query, without any model. `meaning`: the embeddings, whatever the
@@ -22,6 +22,24 @@ export interface SearchOptions {
   limit?: number;
   /** Maximum number of requests to the AI for the search by reading the tree (default: 12). */
   maxRequests?: number;
+  /** Models of this search. By default, those of the repository. */
+  ai?: AiProvider;
+  embedder?: Embedder;
+  /** The user may stop the search. */
+  signal?: AbortSignal;
+  /** Where the nodes are, for an app that shows them elsewhere than in their folder. */
+  places?: Places;
+  /** Called while the search goes on, to show what is being read. */
+  onStep?: (step: SearchStep) => void;
+}
+
+/**
+ * `found`: by keywords or by meaning. `opened`: the AI looks at what these nodes contain. `kept`: it
+ * finds them useful.
+ */
+export interface SearchStep {
+  kind: "found" | "opened" | "kept";
+  nodes: readonly Node[];
 }
 
 export interface SearchResult {
@@ -47,8 +65,8 @@ export async function search(
   query: string,
   options: SearchOptions & { scope: Scope },
 ): Promise<SearchResult[]> {
-  const { limit = 10, maxRequests = 12 } = options;
-  const { ai, embedder } = repository;
+  const { limit = 10, signal } = options;
+  const { ai = repository.ai, embedder = repository.embedder } = options;
   if (query.trim() === "") return [];
   const nodes = searchedNodes(options.scope);
   const isAsked = (kind: SearchKind): boolean => options.kinds?.includes(kind) ?? false;
@@ -61,15 +79,16 @@ export async function search(
   const lists = new Map<SearchKind, Node[]>();
   if (runs("keywords")) lists.set("keywords", searchByKeywords(query, nodes).slice(0, depth));
   if (runs("meaning") && embedder && nodes.length > 0) {
-    const [vector] = await embedTexts(embedder, [query]);
+    const [vector] = await embedTexts(embedder, [query], signal ? { signal } : {});
     const closest = await rankByMeaning(embedder.model, vector!, nodes);
     if (closest.length === 0 && isAsked("meaning"))
       throw new MoodError(`No node of this scope has an embedding made by ${embedder.model}.`);
     lists.set("meaning", closest.slice(0, depth));
   }
   const found = fuse([...lists.values()]);
+  if (found.length > 0) options.onStep?.({ kind: "found", nodes: found.slice(0, limit) });
   if (runs("tree") && ai && nodes.length > 0)
-    lists.set("tree", await searchTree(ai, query, nodes, found.slice(0, JUDGED), maxRequests));
+    lists.set("tree", await searchTree(ai, query, nodes, found.slice(0, JUDGED), options));
 
   // What the AI keeps comes first: it has judged what the other searches found.
   const order = new Set([...(lists.get("tree") ?? []), ...found]);

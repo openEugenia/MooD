@@ -144,6 +144,7 @@ When several searches run together, the first two give a common ranking, in whic
 - **Reading the tree costs requests to the AI**, one for every 50 nodes of each level that is opened. Their number is limited, to 12 by default.
 - **Searching by meaning needs an embedding for each node.** The app decides when to compute them, since their text is sent to a model. A node without an embedding is not found by meaning.
 - **A class can stay out of searches.** In Eugenia, a flashcard repeats the knowledge item that contains it, and the answers of a quiz may be wrong.
+- **An app can show the nodes in another tree than the one of the folders.** It then gives `places`, which says what is below and above each node. In Eugenia, a reference is searched with the category it is filed in.
 
 An answer to a message uses the same search. The AI only receives the nodes that were found, and the program turns the ones it cites into links and lists them in `based_on`. If none of them holds the answer, the AI has to say so.
 
@@ -277,20 +278,26 @@ console.log(repository.changes); // What save() is about to write
 await repository.save();
 ```
 
-The models are given when the repository is opened. MooD contains no code for a particular provider: the app gives up to three small objects, which answer prompts, compute embeddings and transcribe recordings. `askModel`, `askEmbeddings` and `askTranscription` stand for the calls to the provider that the user has chosen:
+The models are given when the repository is opened: one answers prompts, one computes embeddings and one transcribes recordings. Each is optional, and each can come from a different provider:
 
 ```ts
 import { Recording, Reference, Repository, type DerivedStatus } from "@openeugenia/mood";
 import { folder } from "@openeugenia/mood/fs";
-import { askEmbeddings, askModel, askTranscription } from "./provider.ts";
+import { aiOf, createProvider, embedderOf, transcriberOf } from "@openeugenia/mood/providers";
+
+// The API of Mistral is compatible with the one of OpenAI
+const mistral = (model: string) =>
+  createProvider({
+    kind: "openai",
+    baseUrl: "https://api.mistral.ai/v1",
+    apiKey: process.env.MISTRAL_API_KEY ?? "",
+    model,
+  });
 
 const repository = await Repository.open(folder("path/to/repository"), {
-  // Returns a value that follows `schema`, a JSON Schema. An optional `stream` shows answers as they are written
-  ai: { model: "a-model", generate: ({ prompt, schema }) => askModel(prompt, schema) },
-  // Returns a vector for each text
-  embedder: { model: "an-embedding-model", embed: (texts) => askEmbeddings(texts) },
-  // Returns the text of an audio or video file
-  transcriber: { model: "another-model", transcribe: ({ name, bytes }) => askTranscription(name, bytes) },
+  ai: aiOf(createProvider({ kind: "ollama", model: "a-local-model" })),
+  embedder: embedderOf(mistral("mistral-embed")),
+  transcriber: transcriberOf(mistral("voxtral-mini-latest")),
 });
 
 const isToDo = (status: DerivedStatus) => status === "missing" || status === "stale";
@@ -304,6 +311,10 @@ for (const reference of repository.find(Reference))
 await repository.embed(); // Only the embeddings that are missing or stale
 await repository.save();
 ```
+
+- **`kind`** is `anthropic` for Claude, `ollama` for a model that runs on the computer, or `openai` for OpenAI and every service with a compatible API. Claude needs the package `@anthropic-ai/sdk`, which is loaded when it is first used.
+- **Another provider only needs a small object** with the name of its `model` and one function: `generate` returns a value that follows a JSON Schema, `embed` a vector for each text, and `transcribe` the text of a file.
+- **`selectProvider()` keeps private content on a local model** when the user asks for it.
 
 Once the repository is open, any node can be searched, and any message answered:
 
@@ -333,6 +344,23 @@ export async function ask(repository: Repository) {
 - **The main package does not depend on Node.js**, so it also works in a browser. `folder()` reads a folder on disk; another kind of storage only has to implement the `FileStore` interface.
 - **Without a model, the fallbacks answer.** If a model fails or breaks the output format, the method throws an error instead of using the fallback.
 - **Attributes and methods of nodes are in snake_case**, like the keys of the frontmatter and the `/` commands. The rest of the library is in camelCase.
+
+The public part of a repository is computed from its public nodes, and written wherever the app wants:
+
+```ts
+import type { FileStore, Repository } from "@openeugenia/mood";
+
+type Copy = (path: string) => Promise<void>;
+
+export async function publish(repository: Repository, target: FileStore, copy: Copy) {
+  const { files, problems } = await repository.publication();
+  for (const { level, path, message } of problems) console.log(level, path, message);
+
+  // If a problem is an error, there are no files. A file without a text is copied as it is
+  for (const { path, text } of files)
+    await (text === undefined ? copy(path) : target.write(path, text));
+}
+```
 
 An app that keeps the files itself, and calls the models with its own code, only gives MooD the results:
 
@@ -435,6 +463,15 @@ A class diagram translates into files with fixed rules:
 A node is private by default. Since git cannot make part of a repository private, there are two repositories: a private one that holds everything, and a public one generated from the public nodes.
 
 **A derived attribute takes the most restrictive visibility of the nodes it comes from.** The description of a public category that has private children is therefore private. A public description is written separately, from the public children only.
+
+**A publication only holds what everyone may read:**
+
+- **Public nodes, with their attached files.** A node is public if every node that contains it is public too. Classes that only group nodes, such as `Library`, set `only_groups = true`: a private library can contain public references.
+- **Nothing that leads to a private node.** Links to it become plain text, and the attributes that name it are left out.
+- **Never what a class declares `personal`**, such as the `file` of a reference, which is often the user's own copy. Embeddings are not published either.
+- **The record of a private node that a public one cites**, if its class has one. `record` lists the attributes it is made of: for a reference, its title, kind, authors, date and address, but neither its text nor its sections.
+
+Some mistakes would publish something private, or lose something public: a public node inside a private one, a public description made from private nodes, a file that cannot be read. In that case nothing is published, and the problems are reported.
 
 ## Modularity
 
@@ -778,11 +815,10 @@ A category, a knowledge item, a flashcard and a reference also share `/ask`, `/n
 
 #### What still differs in the interface
 
-Eugenia uses the files, the graph, the cards and the navigation described here. It differs on three points:
+Eugenia uses the files, the graph, the cards and the navigation described here. It differs on two points:
 
 | | Eugenia today | In this document |
 |---|---|---|
-| Knowledge to extract | proposed while the reference is indexed | proposed by Eugenia, in a separate request |
 | Import from another wiki | planned | built in |
 | Reference copy | on GitHub, with offline work | the local git repository |
 
@@ -792,17 +828,17 @@ Eugenia uses the files, the graph, the cards and the navigation described here. 
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
 3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface** (done): the graph, extracted from Eugenia as a component.
-5. **Eugenia on MooD** (in progress): the wikis of Eugenia are MooD repositories, the existing ones are converted, and its interface is the one of MooD (done). The publication and the model providers still have to move (to do).
+5. **Eugenia on MooD** (done): the wikis of Eugenia are MooD repositories, the existing ones are converted, and the parts that both projects share have moved to MooD.
 6. **Imports** between repositories.
 7. **Landing page**, in the `page/` folder, published with GitHub Pages.
 
-Much of Eugenia moves into MooD, which makes Eugenia simpler and the shared parts reusable:
+Much of Eugenia has moved into MooD, which makes Eugenia simpler and the shared parts reusable:
 
-| Part of Eugenia | Already in MooD | Still to move | Stays in Eugenia |
-|---|---|---|---|
-| `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references | publication | mastery |
-| `packages/ai` | — | model providers, search, indexing and transcription of references | extraction of knowledge, flashcards, evaluation of answers |
-| `packages/web` | the graph, its cards and its navigation | — | quizzes, dashboard |
+| Part of Eugenia | Now in MooD | Stays in Eugenia |
+|---|---|---|
+| `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references, publication | mastery, conversion of the earlier formats |
+| `packages/ai` | model providers, search, indexing of references | its own prompts: extraction of knowledge, categories, flashcards, evaluation of answers, descriptions, discussions |
+| `packages/web` | the graph, its cards and its navigation | quizzes, dashboard, search page, import of files |
 
 ## Perspectives
 

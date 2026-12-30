@@ -7,7 +7,7 @@ const src = (file: string): string => fileURLToPath(new URL(`./src/${file}`, imp
 export const sources = [
   { find: /^@openeugenia\/mood$/, replacement: src("index.ts") },
   { find: /^@openeugenia\/mood\/(fs|benchmark)$/, replacement: src("$1.ts") },
-  { find: /^@openeugenia\/mood\/text$/, replacement: src("text/index.ts") },
+  { find: /^@openeugenia\/mood\/(text|providers)$/, replacement: src("$1/index.ts") },
   { find: /^@openeugenia\/mood\/react$/, replacement: src("react/index.ts") },
   { find: /^@openeugenia\/mood\/react\/graph\.css$/, replacement: src("react/graph.css") },
 ];

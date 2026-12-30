@@ -1,4 +1,5 @@
 /** Checks a repository, in particular after its files were edited by hand. */
+import { descriptionProblems } from "./description.ts";
 import type { Node, NodeClass } from "./node.ts";
 import type { Repository } from "./repository.ts";
 import { joinPath } from "./text/paths.ts";
@@ -13,6 +14,10 @@ export type ProblemCode =
   | "wrong-class" // an attribute refers to a node of another class
   | "broken-link" // a relative link leads nowhere
   | "broken-rule" // a rule of the class
+  | "public-under-private" // everyone would see where a private node is
+  | "private-description" // the public description was made from a private node
+  | "outdated-description" // the public description was made from a node that is deleted
+  | "incomplete" // published without something that refers to a private node
   | "old-version" // written with an earlier version of its class: `migrate()` updates it
   | "newer-version"; // written with a later version than the installed one
 
@@ -74,6 +79,12 @@ function validateNode(repository: Repository, node: Node, paths: ReadonlySet<str
       "misplaced",
       `A node of type “${parent.type}” cannot contain a “${node.type}”.`,
     );
+
+  if (node.visibility === "public") {
+    if (!node.is_public && node.attributes.visibility === "public")
+      report("error", "public-under-private", "It is public, but a node that contains it is not.");
+    problems.push(...descriptionProblems(repository, node));
+  }
 
   for (const { id, target, attribute } of node.references()) {
     const other = repository.get(id);

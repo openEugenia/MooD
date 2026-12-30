@@ -15,8 +15,10 @@ import {
 } from "./derived.ts";
 import type { Node, Visibility } from "./node.ts";
 import type { Repository } from "./repository.ts";
+import { MarkdownDocument } from "./text/document.ts";
 import { markdownToText } from "./text/markdown.ts";
 import { joinPath } from "./text/paths.ts";
+import type { Problem } from "./validate.ts";
 
 export const descriptionFile = (node: Node, audience: Visibility = "private"): string =>
   joinPath(node.path, audience === "public" ? "_summary.public.md" : "_summary.md");
@@ -94,4 +96,30 @@ export async function descriptionStatus(
     if ((await descriptionStatus(repository, child, audience)) === "stale") return "stale";
   }
   return status;
+}
+
+/**
+ * What prevents the public description of a node from being shown to everyone: it was made from a
+ * private node, or from one that does not exist any more.
+ */
+export function descriptionProblems(repository: Repository, node: Node): Problem[] {
+  const path = descriptionFile(node, "public");
+  const file = repository.read(path);
+  if (file === undefined) return [];
+  const { error } = MarkdownDocument.parse(file);
+  if (error)
+    return [{ level: "error", code: "unreadable", message: `Public description: ${error}`, path }];
+  const { made_from = {} } = readDescription(repository, node, "public") ?? {};
+  return Object.keys(made_from).flatMap((id): Problem[] => {
+    const other = repository.get(id);
+    if (other?.is_public) return [];
+    const message = other
+      ? `The public description was made from “${other.title}”, which is private: make it again.`
+      : `The public description was made from a node that no longer exists: make it again.`;
+    return [
+      other
+        ? { level: "error", code: "private-description", message, path }
+        : { level: "warning", code: "outdated-description", message, path },
+    ];
+  });
 }

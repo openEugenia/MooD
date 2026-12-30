@@ -76,7 +76,13 @@ export function listReferences(
         : [];
     case "union": {
       const option = def.options.find((o) => z.safeParse(o, value).success);
-      return option ? listReferences(option, value, attribute) : [];
+      if (option) return listReferences(option, value, attribute);
+      // A mistake elsewhere in the value does not hide the identifiers.
+      for (const o of def.options) {
+        const found = listReferences(o, value, attribute);
+        if (found.length > 0) return found;
+      }
+      return [];
     }
     default:
       return [];

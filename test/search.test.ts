@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AiError,
+  embedTexts,
   memoryStore,
   Message,
   MoodError,
@@ -10,6 +11,7 @@ import {
   type Embedder,
   type NodeClass,
   type SearchResult,
+  type SearchStep,
 } from "../src/index.ts";
 import { words } from "../src/text/words.ts";
 import { fake, file, open } from "./helpers.ts";
@@ -216,6 +218,26 @@ describe("search by meaning", () => {
     expect(closest!.id).toBe("a"); // “Myths” contains it
   });
 
+  it("sends many texts in several requests, which the user can stop", async () => {
+    const embedder = subjects();
+    const texts = ["", ...Array.from({ length: 39 }, (_, i) => `Moon ${i}`)];
+    const progress: number[] = [];
+    const onProgress = ({ done }: { done: number }): unknown => progress.push(done);
+    const vectors = await embedTexts(embedder, texts, { onProgress });
+    expect(vectors).toHaveLength(40);
+    expect(vectors[0]).toEqual([0, 0, 0.1]);
+    expect(embedder.asked.map((batch) => batch.length)).toEqual([32, 8]);
+    expect(progress).toEqual([32, 40]);
+    // Some providers refuse an empty text.
+    expect(embedder.asked[0]![0]).toBe("(empty)");
+
+    const stopped = new AbortController();
+    const stop = (): void => stopped.abort();
+    const again = embedTexts(embedder, texts, { signal: stopped.signal, onProgress: stop });
+    await expect(again).rejects.toThrow(AiError);
+    expect(embedder.asked).toHaveLength(3);
+  });
+
   it("reports what is missing or wrong", async () => {
     const without = await open(files, { classes });
     await expect(without.repository.embed()).rejects.toThrow(AiError);
@@ -269,6 +291,47 @@ describe("search by reading the tree", () => {
     expect(ai.asked).toHaveLength(3);
     expect(ids(await repository.search("x", { ...tree, maxRequests: 1 }))).toEqual([]);
     expect(ai.asked).toHaveLength(4);
+  });
+
+  it("shows what is being read, with the models of this search", async () => {
+    const { repository } = await open(files, { classes });
+    const ai = fake(reader({ Lilith: "answers", Myths: "helps" }, ["Myths"]));
+    const steps: string[] = [];
+    const onStep = ({ kind, nodes }: SearchStep): unknown =>
+      steps.push(`${kind}: ${nodes.map((n) => n.id).join(", ")}`);
+    const kinds = ["keywords", "tree"] as const;
+    await repository.get("w")!.search("gods", { kinds, ai, embedder: subjects(), onStep });
+    expect(steps).toEqual(["found: myths", "kept: myths", "opened: myths", "kept: lilith"]);
+
+    const stopped = new AbortController();
+    stopped.abort();
+    await repository.search("gods", { ...tree, ai, signal: stopped.signal });
+    expect(ai.asked.at(-1)!.signal).toBe(stopped.signal);
+  });
+
+  it("follows the places that an app gives to the nodes", async () => {
+    const ai = fake(reader({ Origins: "answers" }, ["Myths", "Article"]));
+    const { repository } = await open(files, { classes, ai });
+    const myths = repository.get("myths")!;
+    const article = repository.get("a")!;
+    // This app shows the references in the subjects of the wiki.
+    const places = {
+      below: (n: Node) => (n === myths ? [...n.children, article] : n.children),
+      above: (n: Node) =>
+        [n, ...n.ancestors()].includes(article)
+          ? [...myths.ancestors(), myths, ...n.ancestors().filter((a) => a.id !== "l")]
+          : n.ancestors(),
+    };
+    const scope = { tree: () => [...repository.get("w")!.tree(), ...article.tree()] };
+    const results = await repository.search("Where does she come from?", {
+      ...tree,
+      scope,
+      places,
+    });
+    expect(ids(results)).toEqual(["o"]);
+    expect(ai.asked).toHaveLength(3);
+    expect(ai.asked[1]!.prompt).toContain("2. Article (reference, can be opened): On Lilith");
+    expect(ai.asked[2]!.prompt).toContain("In Wiki › Myths › Article:\n1. Origins (section)");
   });
 
   it("ignores numbers that do not exist, and needs a model", async () => {

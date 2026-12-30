@@ -17,9 +17,10 @@ export {
   type Visibility,
 } from "./node.ts";
 export { Book, Library, Recording, Reference, Section } from "./library.ts";
-export type { Outline, OutlineOptions, OutlineProgress } from "./outline.ts";
+export { outlineByAi, type Outline, type OutlineOptions, type OutlineProgress } from "./outline.ts";
 export { idOf, type NodeReference } from "./references.ts";
 export { Repository, type RepositoryOptions } from "./repository.ts";
+export type { Publication, PublicationOptions, PublishedFile } from "./publish.ts";
 export {
   commandsOf,
   type Command,
@@ -29,7 +30,16 @@ export {
   type Found,
 } from "./commands.ts";
 export { hasErrors, type Problem, type ProblemCode } from "./validate.ts";
-export type { AiCall, AiProvider, AiRequest, Embedder, Transcriber, WritingOptions } from "./ai.ts";
+export {
+  embedTexts,
+  type AiCall,
+  type AiProvider,
+  type AiRequest,
+  type Embedder,
+  type EmbedTextsOptions,
+  type Transcriber,
+  type WritingOptions,
+} from "./ai.ts";
 export type { CompareOptions, Finding } from "./search/compare.ts";
 export type { EmbedOptions, StoredEmbedding } from "./search/embeddings.ts";
 export {
@@ -37,7 +47,9 @@ export {
   type SearchKind,
   type SearchOptions,
   type SearchResult,
+  type SearchStep,
 } from "./search/search.ts";
+export type { Places } from "./search/tree.ts";
 export { parseDerived, type DerivedStatus, type DerivedText } from "./derived.ts";
 export { memoryStore, type FileChange, type FileStore } from "./store.ts";
 export { AiError, ConflictError, MoodError } from "./errors.ts";

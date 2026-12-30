@@ -58,6 +58,9 @@ export class Reference extends Node {
     },
   };
   static override children: NodeClass[] = [Section];
+  /** The copy of the user. */
+  static override personal: readonly string[] = ["file"];
+  static override record: readonly string[] = ["title", "kind", "authors", "published_at", "url"];
   static override schema = Node.schema.extend({
     kind: z.enum(["article", "book", "website", "video", "audio", "document", "other"]).optional(),
     authors: z.array(z.string()).optional(),
@@ -206,6 +209,7 @@ function writeSections(parent: Node, outlines: readonly Outline[]): void {
 
 export class Book extends Reference {
   static override type = "book";
+  static override record: readonly string[] = [...Reference.record, "isbn"];
   static override schema = Reference.schema.extend({
     isbn: z.string().optional(),
   });
@@ -285,4 +289,6 @@ export class Library extends Node {
   static override style: Style = { color: YELLOW, shape: "folder", plural: "Libraries" };
   static override children: NodeClass[] = [Reference];
   static override described_from = "children" as const;
+  /** Each reference has its own visibility. */
+  static override only_groups = true;
 }

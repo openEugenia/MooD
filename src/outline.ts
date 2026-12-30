@@ -11,7 +11,7 @@ import { requestAi, type AiProvider } from "./ai.ts";
 import { AiError } from "./errors.ts";
 import { firstParagraph, headings, truncate } from "./text/markdown.ts";
 import { sentences, splitInTwo, splitText } from "./text/split.ts";
-import { isUnspaced, STOP_WORDS, withoutAccents, words } from "./text/words.ts";
+import { backedBy, withoutAccents } from "./text/words.ts";
 
 export interface Outline {
   title: string;
@@ -35,6 +35,8 @@ export interface OutlineOptions {
   minPartSize?: number;
   /** Number of parts read at the same time (default: 3). */
   concurrency?: number;
+  /** The user may stop the requests. */
+  signal?: AbortSignal;
   onProgress?: (progress: OutlineProgress) => void;
 }
 
@@ -79,6 +81,7 @@ export async function outlineByAi(
   options: OutlineOptions = {},
 ): Promise<Outline> {
   const { partSize = 60_000, minPartSize = 6_000, concurrency = 3, onProgress } = options;
+  const signal = options.signal ? { signal: options.signal } : {};
   let done = 0;
   let total = 0;
   const report = (gathering = false): void => onProgress?.({ done, total, gathering });
@@ -94,6 +97,7 @@ export async function outlineByAi(
           `<parts>\n${listTopics(outlines)}\n</parts>`,
         ].join("\n\n"),
         output: PlanSchema,
+        ...signal,
       });
     } catch (error) {
       // Without a plan, the topics stay in the order of the parts.
@@ -114,6 +118,7 @@ export async function outlineByAi(
           `<source>\n${text}\n</source>`,
         ].join("\n\n"),
         output: OutlineSchema,
+        ...signal,
       });
       done++;
       report();
@@ -284,20 +289,10 @@ function clean(outline: Outline, title: string): Outline {
  */
 const MIN_BACKED = 0.4;
 
-/** Words that carry meaning, reduced to their first five letters. */
-function stems(text: string): string[] {
-  return words(text)
-    .filter((w) => isUnspaced(w) || (/^\p{L}{4}/u.test(w) && !STOP_WORDS.has(w)))
-    .map((w) => w.slice(0, 5));
-}
-
 /** Leaves out the sentences that the text does not back, and the topics left with nothing. */
 export function keepBacked(outline: Outline, text: string): Outline {
-  const known = new Set(stems(text));
-  const isBacked = (sentence: string): boolean => {
-    const own = stems(sentence);
-    return own.filter((stem) => known.has(stem)).length >= own.length * MIN_BACKED;
-  };
+  const backed = backedBy(text);
+  const isBacked = (sentence: string): boolean => backed(sentence) >= MIN_BACKED;
   const visit = (topic: Outline): Outline => ({
     title: topic.title,
     description: joinTexts(

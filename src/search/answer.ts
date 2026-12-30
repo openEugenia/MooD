@@ -4,7 +4,7 @@ import type { Node } from "../node.ts";
 import { encodeLinkPath, unlinkTargets } from "../text/links.ts";
 import { markdownToText } from "../text/markdown.ts";
 import { joinPath, relativePath } from "../text/paths.ts";
-import { placeOf } from "./tree.ts";
+import { placeOf, type Places } from "./tree.ts";
 
 /** Longest text read in a node, and in all of them, in characters. */
 const MAX_NODE = 6_000;
@@ -31,7 +31,7 @@ export async function answer(
   provider: AiProvider,
   conversation: readonly { author: string; text: string }[],
   nodes: readonly Node[],
-  { onText, signal }: WritingOptions = {},
+  { onText, signal, places }: WritingOptions & { places?: Places | undefined } = {},
 ): Promise<Answer> {
   const notes: Node[] = [];
   const blocks: string[] = [];
@@ -42,7 +42,7 @@ export async function answer(
     if (total + text.length > MAX_TOTAL && notes.length > 0) break;
     total += text.length;
     notes.push(node);
-    const place = placeOf(node);
+    const place = placeOf(node, places);
     blocks.push(
       `[${notes.length}] ${node.title} (${node.type}${place ? `, in ${place}` : ""})\n${text}`,
     );
