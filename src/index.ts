@@ -9,6 +9,7 @@ export {
   type NewAttributes,
   type NewNodeOptions,
   type NodeClass,
+  type Origin,
   type Placement,
   type Role,
   type Scope,
@@ -20,6 +21,16 @@ export { Book, Library, Recording, Reference, Section } from "./library.ts";
 export { outlineByAi, type Outline, type OutlineOptions, type OutlineProgress } from "./outline.ts";
 export { idOf, type NodeReference } from "./references.ts";
 export { Repository, type RepositoryOptions } from "./repository.ts";
+export {
+  originOf,
+  type Import,
+  type ImportCheck,
+  type ImportOptions,
+  type ImportPlace,
+  type ImportSource,
+  type ImportStatus,
+  type UpdateOptions,
+} from "./import.ts";
 export type { Publication, PublicationOptions, PublishedFile } from "./publish.ts";
 export {
   commandsOf,

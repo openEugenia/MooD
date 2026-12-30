@@ -247,6 +247,18 @@ test("the menu searches while the query is being written", async ({ page }) => {
   await expect(active(page)).toContainText("Black Moon");
 });
 
+test("the page of an imported node says where it comes from", async ({ page }) => {
+  await page.goto("/?import#/01M7E3YB80XW2R6TG9A4HSJ5MP");
+  await expect(active(page)).toContainText("Article on Lilith");
+  await active(page).locator(".mood-card__title").dblclick();
+  const dialog = page.getByRole("dialog", { name: "Article on Lilith" });
+  await expect(dialog.locator("footer")).toContainText("imported from");
+  await expect(
+    dialog.getByRole("link", { name: "https://github.com/jane-doe/site" }),
+  ).toBeVisible();
+  await expect(dialog).not.toContainText("imported_from");
+});
+
 test("a visibility changes in one click", async ({ page }) => {
   await press(page, "/");
   await page.keyboard.type("category History");

@@ -28,6 +28,12 @@ export function folder(root: string): FileStore {
     }
   };
 
+  const write = async (path: string, content: string | Uint8Array): Promise<void> => {
+    const file = absolute(path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+  };
+
   return {
     async list() {
       const files: string[] = [];
@@ -44,11 +50,8 @@ export function folder(root: string): FileStore {
     },
     read: (path) => readFile(absolute(path), "utf8"),
     readBytes: (path) => readFile(absolute(path)),
-    async write(path, text) {
-      const file = absolute(path);
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, text, "utf8");
-    },
+    write,
+    writeBytes: write,
     async move(from, to) {
       const source = absolute(from);
       const target = absolute(to);

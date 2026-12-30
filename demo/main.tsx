@@ -17,13 +17,22 @@ const files = import.meta.glob<string>("../examples/*/repository/**/*.md", {
 const examples: Record<string, readonly NodeClass[]> = { eugenia: classes, author: [Author] };
 const params = new URLSearchParams(location.search);
 const name = params.get("example") ?? "eugenia";
-const folder = `../examples/${name}/repository/`;
-const own = Object.entries(files).filter(([path]) => path.startsWith(folder));
 
-const store = memoryStore(
-  Object.fromEntries(own.map(([path, text]) => [path.slice(folder.length), text])),
-);
+const storeOf = (example: string): ReturnType<typeof memoryStore> => {
+  const folder = `../examples/${example}/repository/`;
+  const own = Object.entries(files).filter(([path]) => path.startsWith(folder));
+  return memoryStore(
+    Object.fromEntries(own.map(([path, text]) => [path.slice(folder.length), text])),
+  );
+};
+const store = storeOf(name);
 const repository = await Repository.open(store, { classes: examples[name] ?? [], ai: quotes });
+if (params.has("import")) {
+  const site = { repo: "https://github.com/jane-doe/site", store: storeOf("author") };
+  const parent = repository.at("library")!;
+  await repository.import(site, "library/article-on-lilith", { parent });
+  await repository.save();
+}
 
 const others = Object.keys(examples).filter((example) => example !== name);
 createRoot(document.body).render(
@@ -33,10 +42,17 @@ createRoot(document.body).render(
     home={repository.at("wiki")}
     editable={!params.has("read")}
     {...(params.has("app") ? app(repository, store) : {})}
-    menu={others.map((example) => (
-      <a key={example} href={`?example=${example}`}>
-        Open the example “{example}”
-      </a>
-    ))}
+    menu={[
+      ...others.map((example) => (
+        <a key={example} href={`?example=${example}`}>
+          Open the example “{example}”
+        </a>
+      )),
+      name === "eugenia" && !params.has("import") && (
+        <a key="import" href="?import">
+          Import the article of the example “author”
+        </a>
+      ),
+    ]}
   />,
 );

@@ -3,7 +3,8 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { DerivedStatus } from "../derived.ts";
 import { fieldsOf } from "../graph/fields.ts";
 import { kindOf } from "../graph/style.ts";
-import type { Node } from "../node.ts";
+import { originOf } from "../import.ts";
+import { MANAGED, type Node } from "../node.ts";
 import { joinPath } from "../text/paths.ts";
 import { formatDate } from "./CardView.tsx";
 import { useMood } from "./context.ts";
@@ -29,6 +30,7 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
   const file = joinPath(node.path, "index.md");
   const problems = repository.validate().filter((p) => p.path === file);
   const { created_at, modified_at } = node.attributes;
+  const origin = originOf(node);
   const refersTo = node.relative_nodes;
   const referredBy = node.backlinks();
   return (
@@ -62,6 +64,12 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
         <span className="mood-muted">
           {created_at && `Created ${formatDate(created_at)}`}
           {modified_at && modified_at !== created_at && `, changed ${formatDate(modified_at)}`}
+          {origin && (
+            <>
+              {created_at && ", "}
+              imported from <Value of={origin.repo} />
+            </>
+          )}
         </span>
         {editable && node.outdated && (
           <button
@@ -81,14 +89,14 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
   );
 }
 
-const APART = new Set(["title", "visibility", "id", "type", "created_at", "modified_at"]);
+const APART = new Set(["title", "visibility", ...MANAGED]);
 
 /** The attributes of the class, then the keys that it does not know. */
 function Attributes({ node }: { node: Node }) {
   const { repository } = useMood();
   const values = node.frontmatter;
   const fields = fieldsOf(node.class).filter((f) => !APART.has(f.name));
-  const known = new Set([...APART, "type_version", ...fields.map((f) => f.name)]);
+  const known = new Set([...APART, ...fields.map((f) => f.name)]);
   const rows: [label: string, value: ReactNode][] = [];
   for (const field of fields) {
     const value = values[field.name];

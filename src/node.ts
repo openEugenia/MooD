@@ -75,15 +75,31 @@ export interface Scope {
 export type NodeClass = typeof Node;
 
 /** Attributes that MooD writes itself. */
-export type ManagedAttribute = "id" | "type" | "type_version" | "created_at" | "modified_at";
+export type ManagedAttribute =
+  "id" | "type" | "type_version" | "created_at" | "modified_at" | "imported_from";
 
-const MANAGED: ReadonlySet<string> = new Set<ManagedAttribute>([
+export const MANAGED: ReadonlySet<string> = new Set<ManagedAttribute>([
   "id",
   "type",
   "type_version",
   "created_at",
   "modified_at",
+  "imported_from",
 ]);
+
+/** Where a node was copied from, by `Repository.import()`. */
+export const Origin = z.object({
+  /** Address of the repository. */
+  repo: z.url({ protocol: /^https?$/ }),
+  /** Its file in that repository, and the commit that was read. */
+  path: z.string(),
+  commit: z.string().optional(),
+  /** Fingerprint of that file when it was copied. */
+  sha: z.string(),
+  /** Fingerprint of the copy, which tells whether it was changed here. */
+  copy: z.string().optional(),
+});
+export type Origin = z.infer<typeof Origin>;
 
 /** What a class needs to be told to create one of its nodes. */
 export type NewAttributes<C extends NodeClass> = Omit<z.input<C["schema"]>, ManagedAttribute>;
@@ -146,6 +162,7 @@ export class Node {
     visibility: z.enum(["public", "private"]).optional(),
     created_at: z.iso.datetime({ offset: true }).optional(),
     modified_at: z.iso.datetime({ offset: true }).optional(),
+    imported_from: Origin.optional(),
   });
   /** Classes of the nodes it can contain (their subclasses are accepted too). */
   static children: NodeClass[] = [Node];
@@ -170,6 +187,11 @@ export class Node {
    * default, nothing is.
    */
   static record: readonly string[] = [];
+  /**
+   * Attributes that say what the user does with the node, not what the node says. When an imported
+   * node is updated, they stay as they are, like the attribute that orders it (`order_by`).
+   */
+  static local: readonly string[] = ["visibility"];
   static style: Style = { shape: "card", field: "Start a discussion" };
   /** Text proposed for a new node, in the interface. */
   static template = "";

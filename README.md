@@ -20,7 +20,7 @@ tags: [mythology]
 
 Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-**Status:** this document is the specification of MooD, and most of it is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, and the [interface](#the-interface). Imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+**Status:** this document is the specification of MooD, and what it describes is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, the [interface](#the-interface), and the [imports](#modularity) from other repositories. The package is not on npm yet.
 
 [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on MooD: each of its wikis is a MooD repository. It is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
@@ -487,6 +487,7 @@ imported_from:
   path: index.md
   commit: 8f3c2d1
   sha: a2d07f6        # fingerprint of the source file when it was copied
+  copy: 5c1e9b4       # fingerprint of the copy, which tells whether it was changed here
 ---
 ```
 
@@ -494,7 +495,34 @@ imported_from:
 
 If the user's class is different, the copy is checked against that class, and any mismatch is reported. If the user has no such class, the copy is read as a `Node`.
 
-Each time the repository is validated or published, the fingerprints are compared:
+```ts
+import { Repository, type ImportSource } from "@openeugenia/mood";
+import { folder } from "@openeugenia/mood/fs";
+import { Author } from "./classes.ts";
+
+const repository = await Repository.open(folder("path/to/conference"), { classes: [Author] });
+
+// The address is kept in the copies; the files come from anywhere: a clone, an API, a website
+const site: ImportSource = {
+  repo: "https://github.com/jane-doe/site",
+  commit: "8f3c2d1",
+  store: folder("path/to/a/clone/of/site"),
+};
+const { node, problems } = await repository.import(site, "index.md", { folder: "authors" });
+console.log(node.path, problems); // authors/jane-doe, and what the class does not accept
+await repository.save();
+```
+
+**What is copied:**
+
+- **The node and everything it contains**, with the files that it names, its description and its index. Its discussions stay in their repository, and embeddings are computed again, since those of two models cannot be compared.
+- **Its identifier.** Nodes that are imported one after the other are therefore still linked, and none is imported twice: importing a node again only brings what it has gained since.
+- **Nothing that leads nowhere.** Links to nodes that are neither copied nor already here become text, and the attributes that name them are left out. With `cited`, the app gives a place to these nodes instead: a reference that a presentation cites goes into the library.
+- **Not its visibility.** A copy is as public as the place where the user puts it, and a private node stays private.
+
+### Updates
+
+The app gives the current state of the sources, and MooD compares the fingerprints:
 
 | Source | Local copy | Action |
 |---|---|---|
@@ -503,7 +531,30 @@ Each time the repository is validated or published, the fingerprints are compare
 | changed | changed | show both versions and let the user choose |
 | not found | changed or not | keep the copy and report that the source is gone |
 
-This check is cheap if each repository publishes the list of its files with their fingerprints. Eugenia's public repositories already do, in `.notes/index.json`.
+```ts
+import { Repository, type ImportSource } from "@openeugenia/mood";
+
+async function update(
+  repository: Repository,
+  open: (repo: string) => Promise<ImportSource | undefined>, // undefined: it is gone
+  choose: (mine: string, theirs: string) => Promise<"mine" | "theirs">,
+) {
+  for (const { node, status, source, theirs } of await repository.checkImports(open)) {
+    if (!source || !theirs || (status !== "update" && status !== "conflict")) continue;
+    const choice =
+      status === "conflict" ? await choose(node.toString(), theirs.toString()) : "theirs";
+    if (choice === "theirs") await repository.updateImport(node, source);
+    else await repository.keepImport(node, source); // only its next change will be offered
+  }
+  await repository.save();
+}
+```
+
+- **What the user does with a copy is not a change of the copy.** Moving, ordering or publishing it does not prevent updates, and an update leaves it where it is. A class adds its own attributes to this list with `local`: in Eugenia, the category that a reference is filed in.
+- **A source that cannot be read is not a source that is gone.** Without a network, the status is `unknown`.
+- **New nodes in the source are listed** in `added`, and are only brought by importing their parent again.
+
+This check is cheap if each repository publishes the list of its files with their fingerprints. Eugenia's public repositories do, in `.notes/index.json`, with the texts of their nodes.
 
 ## The interface
 
@@ -803,10 +854,10 @@ The same field behaves differently depending on the node, which is polymorphism 
 
 | Class | A message | Its own commands |
 |---|---|---|
-| `Category` | starts a discussion | `/quiz`, `/category`, `/knowledge`, `/reference`, `/import`, `/extract` |
+| `Category` | starts a discussion | `/quiz`, `/category`, `/knowledge`, `/reference`, `/import`, `/import_wiki`, `/extract` |
 | `Knowledge` | starts a discussion | `/quiz`, `/flashcard` |
 | `Flashcard` | answers the question | `/reveal`, `/quiz`, `/discuss` |
-| `Library` | searches it | `/reference`, `/import` |
+| `Library` | searches it | `/reference`, `/import`, `/import_wiki` |
 | `Reference` | starts a discussion | `/quiz`, `/review`, `/extract` |
 | `Section` | starts a discussion | `/quiz`, `/review` |
 | `Discussion`, `Message` | replies | `/extract`, and `/answer` on a message of the user |
@@ -815,12 +866,7 @@ A category, a knowledge item, a flashcard and a reference also share `/ask`, `/n
 
 #### What still differs in the interface
 
-Eugenia uses the files, the graph, the cards and the navigation described here. It differs on two points:
-
-| | Eugenia today | In this document |
-|---|---|---|
-| Import from another wiki | planned | built in |
-| Reference copy | on GitHub, with offline work | the local git repository |
+Eugenia uses the files, the graph, the cards, the navigation and the imports described here. It differs on one point: its reference copy is on GitHub, with offline work, whereas in this document it is the local git repository.
 
 ## Roadmap
 
@@ -829,16 +875,16 @@ Eugenia uses the files, the graph, the cards and the navigation described here. 
 3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface** (done): the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD** (done): the wikis of Eugenia are MooD repositories, the existing ones are converted, and the parts that both projects share have moved to MooD.
-6. **Imports** between repositories.
+6. **Imports** (done): nodes are copied from one repository to another, and the changes of their source are offered.
 7. **Landing page**, in the `page/` folder, published with GitHub Pages.
 
 Much of Eugenia has moved into MooD, which makes Eugenia simpler and the shared parts reusable:
 
 | Part of Eugenia | Now in MooD | Stays in Eugenia |
 |---|---|---|
-| `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references, publication | mastery, conversion of the earlier formats |
+| `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references, publication, imports | mastery, conversion of the earlier formats |
 | `packages/ai` | model providers, search, indexing of references | its own prompts: extraction of knowledge, categories, flashcards, evaluation of answers, descriptions, discussions |
-| `packages/web` | the graph, its cards and its navigation | quizzes, dashboard, search page, import of files |
+| `packages/web` | the graph, its cards and its navigation | quizzes, dashboard, search page, import of files, access to GitHub |
 
 ## Perspectives
 

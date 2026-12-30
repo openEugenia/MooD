@@ -6,6 +6,21 @@ import type { AiProvider, Embedder, Transcriber } from "./ai.ts";
 import { installClasses } from "./classes.ts";
 import { AiError, ConflictError, MoodError } from "./errors.ts";
 import {
+  checkImport,
+  importNode,
+  keepImport,
+  originOf,
+  readOnly,
+  updateImport,
+  type Hands,
+  type Import,
+  type ImportCheck,
+  type ImportOptions,
+  type ImportPlace,
+  type ImportSource,
+  type UpdateOptions,
+} from "./import.ts";
+import {
   Discussion,
   documentOf,
   Node,
@@ -65,8 +80,11 @@ export interface RepositoryOptions {
   now?: () => Date;
 }
 
-/** Text of a Markdown file, or place in the store of a file of another kind. */
-type Entry = { text: string } | { origin: string };
+/**
+ * Text of a Markdown file. For a file of another kind, its place in the store, or its content until
+ * it is saved.
+ */
+type Entry = { text: string } | { origin: string } | { bytes: Uint8Array };
 
 interface Structure {
   parents: Map<Node, Node | null>;
@@ -106,6 +124,8 @@ export class Repository implements Scope {
   #notified = true;
   /** Changes that will be undone are being made: nobody hears of them. */
   #previewing = false;
+  /** The repositories that nodes were imported from, read with the classes of this one. */
+  readonly #sources = new WeakMap<ImportSource, Promise<Repository>>();
   /** The last `save()`: two of them never write at the same time. */
   #saving: Promise<unknown> = Promise.resolve();
 
@@ -176,8 +196,9 @@ export class Repository implements Scope {
     const now = await this.#readStore();
     const files = entriesOf(now);
     if (!discard) {
-      const text = (entry: Entry | undefined): string | null | undefined =>
-        entry && ("text" in entry ? entry.text : null);
+      // (Nothing says whether the bytes of a new file are those that are in the store.)
+      const text = (entry: Entry | undefined): string | Uint8Array | null | undefined =>
+        entry && ("text" in entry ? entry.text : "bytes" in entry ? entry.bytes : null);
       for (const change of this.#changesOf(this.#files)) {
         const paths = change.op === "move" ? [change.from, change.to] : [change.path];
         for (const path of paths) {
@@ -197,6 +218,7 @@ export class Repository implements Scope {
       const before = this.#files.get(path);
       if (before && "text" in entry && "text" in before && before.text === entry.text) continue;
       if (before && "origin" in entry && "origin" in before) continue;
+      if (before === entry) continue;
       changed = true;
     }
     this.#saved = now;
@@ -349,6 +371,7 @@ export class Repository implements Scope {
   async readBytes(path: string): Promise<Uint8Array | undefined> {
     const entry = this.#files.get(path);
     if (!entry) return undefined;
+    if ("bytes" in entry) return entry.bytes;
     return "text" in entry
       ? new TextEncoder().encode(entry.text)
       : this.#store.readBytes(entry.origin);
@@ -424,14 +447,25 @@ export class Repository implements Scope {
     if (options.id !== undefined && this.get(options.id))
       throw new MoodError(`The identifier “${options.id}” is already used.`);
     const node = type.make(attributes, { ...options, now: this.now() });
-    const dir = this.#destination(parent, options.folder);
-    const taken = this.#taken(dir);
-    const { name = type.folder_name(node.attributes.title ?? type.type, taken) } = options;
-    if (name === "" || /[/\\]/.test(name) || isReservedName(name) || taken.has(name.toLowerCase()))
-      throw new MoodError(`“${name}” cannot be the folder of a new node.`);
-    this.#place(node, joinPath(dir, name));
+    this.#place(node, this.#free(type, node.attributes.title ?? type.type, options));
     this.record(node);
     return node;
+  }
+
+  /** Folder of a new node, apart from those that are `planned`. */
+  #free(
+    type: NodeClass,
+    title: string,
+    place: ImportPlace,
+    planned: Iterable<string> = [],
+  ): string {
+    const dir = this.#destination(place.parent ?? null, place.folder);
+    const taken = this.#taken(dir);
+    for (const path of planned) if (dirname(path) === dir) taken.add(basename(path).toLowerCase());
+    const { name = type.folder_name(title, taken) } = place;
+    if (name === "" || /[/\\]/.test(name) || isReservedName(name) || taken.has(name.toLowerCase()))
+      throw new MoodError(`“${name}” cannot be the folder of a new node.`);
+    return joinPath(dir, name);
   }
 
   /** The class itself, or the one of the user that replaces it: `Discussion`, for example. */
@@ -497,6 +531,13 @@ export class Repository implements Scope {
     if (isNodeFile(path)) throw new MoodError("A node is changed with its own methods.");
     if (text === null) this.#files.delete(path);
     else this.#files.set(path, { text });
+    this.#changed();
+  }
+
+  /** Writes a file that is not Markdown, such as a picture, beside the node it belongs to. */
+  writeBytes(path: string, bytes: Uint8Array): void {
+    if (isMarkdown(path)) throw new MoodError("A Markdown file is written as a text.");
+    this.#files.set(path, { bytes });
     this.#changed();
   }
 
@@ -589,6 +630,88 @@ export class Repository implements Scope {
   }
 
   // -------------------------------------------------------------------------
+  // Importing
+  // -------------------------------------------------------------------------
+
+  /**
+   * Copies a node of another repository, with all it contains, its attached files and what was
+   * derived from it. Its class is the one installed here: `problems` says what it does not accept.
+   * What is already here stays as it is: importing a node again only brings what it has gained.
+   */
+  async import(source: ImportSource, path: string, options: ImportOptions = {}): Promise<Import> {
+    return importNode(this, this.#hands, source, await this.#open(source), path, options);
+  }
+
+  /**
+   * Compares the imported nodes with their sources. `open` finds a source from its address, and
+   * returns nothing if it does not exist any more. Nothing changes: the user decides.
+   */
+  async checkImports(
+    open: (repo: string) => Promise<ImportSource | undefined>,
+    options: { scope?: Scope } = {},
+  ): Promise<ImportCheck[]> {
+    const nodes = new Map<string, Node[]>();
+    for (const node of (options.scope ?? this).tree()) {
+      const repo = originOf(node)?.repo;
+      if (repo !== undefined) nodes.set(repo, [...(nodes.get(repo) ?? []), node]);
+    }
+    const checks = [...nodes].map(async ([repo, imported]): Promise<ImportCheck[]> => {
+      try {
+        const source = await open(repo);
+        if (!source) return imported.map((node) => ({ node, status: "gone", repo, added: [] }));
+        const other = await this.#open(source);
+        return await Promise.all(imported.map((node) => checkImport(this, source, other, node)));
+      } catch (error) {
+        return imported.map((node) => ({ node, status: "unknown", repo, added: [], error }));
+      }
+    });
+    return (await Promise.all(checks)).flat();
+  }
+
+  /**
+   * Replaces an imported node with what it is now in its source. Its place, its visibility and the
+   * nodes that it contains stay as they are.
+   */
+  async updateImport(
+    node: Node,
+    source: ImportSource,
+    options: UpdateOptions = {},
+  ): Promise<Import> {
+    return updateImport(this, this.#hands, source, await this.#open(source), node, options);
+  }
+
+  /** Keeps an imported node as it is here: only the next change of its source will be offered. */
+  async keepImport(node: Node, source: ImportSource): Promise<Node> {
+    return keepImport(this, this.#hands, source, await this.#open(source), node);
+  }
+
+  #open(source: ImportSource): Promise<Repository> {
+    const known = this.#sources.get(source);
+    if (known) return known;
+    const opened = Repository.open(readOnly(source.store), {
+      classes: [...this.classes.values()],
+      now: this.now,
+    });
+    this.#sources.set(source, opened);
+    opened.catch(() => this.#sources.delete(source));
+    return opened;
+  }
+
+  readonly #hands: Hands = {
+    free: (type, title, place, planned) => this.#free(type, title, place, planned),
+    taken: (dir) => this.#taken(dir),
+    put: (path, text) => {
+      const before = this.#nodes.get(path);
+      if (before) place(before, null, path);
+      const file = joinPath(path, INDEX);
+      this.#readNode(file, text);
+      this.#files.set(file, { text });
+      this.#changed();
+      return this.#nodes.get(path)!;
+    },
+  };
+
+  // -------------------------------------------------------------------------
   // Saving
   // -------------------------------------------------------------------------
 
@@ -623,6 +746,9 @@ export class Repository implements Scope {
       if ("origin" in entry) {
         kept.add(entry.origin);
         if (entry.origin !== path) moves.push({ op: "move", from: entry.origin, to: path });
+      } else if ("bytes" in entry) {
+        kept.add(path);
+        writes.push({ op: "write-bytes", path, bytes: entry.bytes });
       } else {
         kept.add(path);
         if (this.#saved.get(path) !== entry.text)
@@ -653,7 +779,7 @@ export class Repository implements Scope {
     await this.#checkConflicts(changes);
 
     const moves = changes.filter((c) => c.op === "move");
-    const writes = changes.filter((c) => c.op === "write");
+    const writes = changes.filter((c) => c.op === "write" || c.op === "write-bytes");
     const deletes = changes.filter((c) => c.op === "delete");
     // Two files may take each other's place: those go through a temporary name.
     const origins = new Set(moves.map((m) => m.from));
@@ -669,7 +795,10 @@ export class Repository implements Scope {
     const written = new Set(writes.map((w) => w.path.toLowerCase()));
     const first = deletes.filter((d) => written.has(d.path.toLowerCase()));
     for (const { path } of first) await this.#store.remove(path);
-    for (const { path, text } of writes) await this.#store.write(path, text);
+    for (const c of writes)
+      await (c.op === "write"
+        ? this.#store.write(c.path, c.text)
+        : this.#store.writeBytes(c.path, c.bytes));
     for (const d of deletes) if (!first.includes(d)) await this.#store.remove(d.path);
 
     this.#saved = new Map(
@@ -679,6 +808,8 @@ export class Repository implements Scope {
     for (const [path, entry] of this.#files) {
       const to = "origin" in entry ? moved.get(entry.origin) : undefined;
       if (to !== undefined) this.#files.set(path, { origin: to });
+      else if ("bytes" in entry && files.get(path) === entry)
+        this.#files.set(path, { origin: path });
     }
     this.#changed();
     return changes;

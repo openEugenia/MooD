@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { Message, Reference, Repository } from "@openeugenia/mood";
+import { memoryStore, Message, Reference, Repository } from "@openeugenia/mood";
 import { folder } from "@openeugenia/mood/fs";
 import { Author } from "../examples/author/classes.ts";
 import { Category, classes, Flashcard, Knowledge, Quiz } from "../examples/eugenia/classes.ts";
@@ -26,6 +26,28 @@ describe("the author", () => {
     expect(jane!.full_name()).toBe("Jane Doe");
     expect(await jane!.infer_description()).toBe("Jane Doe");
     expect(jane!.children.map((n) => n.type)).toEqual(["library"]);
+  });
+
+  it("can be imported in another repository, with its library", async () => {
+    const conference = await Repository.open(memoryStore(), { classes: [Author] });
+    const site = {
+      repo: "https://github.com/jane-doe/site",
+      store: folder(path("examples/author/repository")),
+    };
+    const { node, problems } = await conference.import(site, "index.md", { folder: "authors" });
+    expect(problems).toEqual([]);
+    expect(node.path).toBe("authors/jane-doe");
+    expect(conference.validate()).toEqual([]);
+    const [article] = conference.find(Reference);
+    expect(await article!.tree_index_status()).toBe(
+      await (await open()).get(article!.id)!.description_status(),
+    );
+    const [check, ...others] = await conference.checkImports(async () => ({ ...site }));
+    expect([check!.status, ...others.map((o) => o.status)]).toEqual([
+      "current",
+      "current",
+      "current",
+    ]);
   });
 
   it("can be read without its class", async () => {

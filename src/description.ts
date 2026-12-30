@@ -24,7 +24,14 @@ export const descriptionFile = (node: Node, audience: Visibility = "private"): s
   joinPath(node.path, audience === "public" ? "_summary.public.md" : "_summary.md");
 
 /** Attributes that say nothing about the subject of a node. */
-const BOOKKEEPING = new Set(["id", "type_version", "visibility", "created_at", "modified_at"]);
+const BOOKKEEPING = new Set([
+  "id",
+  "type_version",
+  "visibility",
+  "created_at",
+  "modified_at",
+  "imported_from",
+]);
 
 /** Text a description is made from. Links are left out: moving a node does not change them. */
 export function describedText(node: Node): string {

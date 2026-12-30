@@ -1,6 +1,6 @@
 /** The attributes of a class as the fields of a form, from its schema. */
 import type { z } from "zod";
-import type { NodeClass } from "../node.ts";
+import { MANAGED, type NodeClass } from "../node.ts";
 import { targetOf } from "../references.ts";
 import { humanize } from "../text/slug.ts";
 
@@ -17,8 +17,6 @@ export interface Field {
   /** The class of a `node`, or its type. */
   target?: NodeClass | string;
 }
-
-const MANAGED = new Set(["id", "type", "type_version", "created_at", "modified_at"]);
 
 export function fieldsOf(type: NodeClass): Field[] {
   return Object.entries(type.schema.shape as Record<string, z.core.$ZodType>)

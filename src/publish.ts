@@ -5,8 +5,9 @@
  * A class says what is special about its nodes: what is `personal` even when they are public, and
  * the `record` that is left of a private one, so that public nodes can still cite it.
  */
+import { attributesWithout, documentWith, indexOf, isDerived } from "./copy.ts";
 import { descriptionFile, descriptionProblems } from "./description.ts";
-import { attributeIssues, Discussion, type Node, type Scope } from "./node.ts";
+import { Discussion, type Node, type Scope } from "./node.ts";
 import type { Repository } from "./repository.ts";
 import { MarkdownDocument } from "./text/document.ts";
 import { unlinkTargets } from "./text/links.ts";
@@ -110,16 +111,13 @@ export function publicationOf(
   return { files: hasErrors(problems) ? [] : files, nodes, records, problems };
 }
 
-const indexOf = (node: Node): string => joinPath(node.path, "index.md");
-
 /**
  * True for a node derived from more than what is published: the sections of a recording say what
  * its transcription says, and the transcription stays private.
  */
 function saysMore(node: Node): boolean {
-  const isDerived = ({ path }: Node): boolean => path.split("/").includes(DERIVED_FOLDER);
-  if (!isDerived(node)) return false;
-  const origin = node.ancestors().findLast((n) => !isDerived(n));
+  if (!isDerived(node.path)) return false;
+  const origin = node.ancestors().findLast((n) => !isDerived(n.path));
   return origin === undefined || origin.full_text !== origin.content;
 }
 
@@ -185,16 +183,12 @@ function publishedNode(
   },
 ): { document: MarkdownDocument; missing: string[] } {
   const { nodes, records, places } = selected;
-  const written = node.frontmatter;
-  const data = structuredClone(written) as Record<string, unknown>;
+  const data = attributesWithout(node, (id) => {
+    const other = node.repository!.get(id);
+    return !other || !(nodes.has(other) || records.has(other));
+  });
   const place = node instanceof Discussion ? places.get(node) : undefined;
   if (place) data.about = place;
-  // (From the end, so that the places of the items before do not change.)
-  for (const { attribute, id } of node.references().reverse()) {
-    const other = node.repository!.get(id);
-    if (attribute[0] === "about" && place) continue;
-    if (!other || !(nodes.has(other) || records.has(other))) removeAt(data, attribute);
-  }
   for (const key of node.class.personal) delete data[key];
 
   if (records.has(node)) {
@@ -205,31 +199,5 @@ function publishedNode(
       missing: [],
     };
   }
-  const document = MarkdownDocument.parse(node.toString());
-  const changed = Object.keys(written).filter(
-    (key) => JSON.stringify(data[key]) !== JSON.stringify(written[key]),
-  );
-  if (changed.length > 0)
-    document.patch(Object.fromEntries(changed.map((key) => [key, data[key]])));
-  const checked = node.class.schema.safeParse(data);
-  const broken = checked.success ? [] : attributeIssues(checked.error);
-  const missing = changed.filter(
-    (key) => data[key] === undefined && broken.some((issue) => issue.attribute[0] === key),
-  );
-  return { document, missing };
-}
-
-/** Removes what holds an identifier: the nearest item of a list, or else the attribute. */
-function removeAt(data: Record<string, unknown>, attribute: (string | number)[]): void {
-  const at = attribute.findLastIndex((key) => typeof key === "number");
-  if (at < 0) {
-    delete data[String(attribute[0])];
-    return;
-  }
-  const list = attribute
-    .slice(0, at)
-    .reduce<unknown>((value, key) => (value as Record<string | number, unknown>)?.[key], data);
-  if (!Array.isArray(list)) return;
-  list.splice(attribute[at] as number, 1);
-  if (list.length === 0 && at === 1) delete data[String(attribute[0])];
+  return documentWith(node, data);
 }
