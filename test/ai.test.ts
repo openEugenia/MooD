@@ -78,9 +78,9 @@ describe("descriptions", () => {
     const stale = async (): Promise<string[]> =>
       (await repository.staleDescriptions()).map((node) => node.id);
 
-    // (An item is described by its own content: nothing to write.)
-    expect(await stale()).toEqual(["h", "s", "l", "w"]);
-    for (const node of [s!, h!, repository.get("l")!, w!]) await node.describe();
+    // (An item is described by its own content, and an empty category has nothing to sum up.)
+    expect(await stale()).toEqual(["s", "w"]);
+    for (const node of [s!, w!]) await node.describe();
     expect(await stale()).toEqual([]);
     expect(s!.description).toBe("Description 1");
     await repository.save();
@@ -100,5 +100,44 @@ describe("descriptions", () => {
     expect(await stale()).toEqual([]);
     moon!.move(h!);
     expect(await stale()).toEqual(["h", "s", "w"]);
+  });
+
+  it("can be written by the user, and locked", async () => {
+    const { repository } = await open(files, { classes });
+    const s = repository.get("s")!;
+    await s.write_description("What I know of the sky.", { model: "elsewhere-1" });
+    expect(s.description).toBe("What I know of the sky.");
+    expect(repository.read("w/s/_summary.md")).toContain("model: elsewhere-1");
+    expect(await s.description_status()).toBe("current");
+    repository.get("moon")!.write("Changed.");
+    expect(await s.description_status()).toBe("stale");
+
+    await s.write_description("What I know of the sky.", { locked: true });
+    repository.get("moon")!.write("Changed again.");
+    expect(await s.description_status()).toBe("current");
+    await expect(s.write_description(" ")).rejects.toThrow("cannot be empty");
+  });
+
+  it("for everyone are made from public nodes only", async () => {
+    const ai = fake(() => "For everyone");
+    const { repository } = await open(files, { classes, ai });
+    const [w, s, moon] = ["w", "s", "moon"].map((id) => repository.get(id)!);
+    await expect(s!.describe("public")).rejects.toThrow("is private");
+    expect(await s!.description_status("public")).toBe("empty");
+
+    w!.update({ visibility: "public" });
+    moon!.update({ visibility: "private" });
+    // Nothing public in it.
+    expect(await s!.description_status("public")).toBe("empty");
+    await w!.describe("public");
+    expect(ai.asked.at(-1)!.prompt).not.toContain(moon!.title);
+    expect(w!.public_description).toBe("For everyone");
+    expect(repository.read("w/_summary.public.md")).not.toContain("moon");
+    expect(repository.read("w/_summary.md")).toBeUndefined();
+
+    moon!.write("A secret change.");
+    expect(await w!.description_status("public")).toBe("current");
+    moon!.update({ visibility: "public" });
+    expect((await repository.staleDescriptions("public")).map((n) => n.id)).toEqual(["s"]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AiError,
+  memoryStore,
   Message,
   MoodError,
   Node,
@@ -172,6 +173,38 @@ describe("search by meaning", () => {
     });
     expect(await other.get("moon")!.embedding_status()).toBe("stale");
     await expect(other.search("satellite", meaning)).rejects.toThrow(/subjects-2/);
+  });
+
+  it("follows the embeddings that another program writes, or that are given up", async () => {
+    const memory = memoryStore(files);
+    const store = { ...memory, stamp: (path: string) => memory.files.get(path) };
+    const repository = await Repository.open(store, { classes, embedder: subjects() });
+    const moon = repository.get("moon")!;
+    expect(await moon.embedding_status()).toBe("missing");
+    await repository.embed({ scope: moon });
+    const [change] = repository.changes;
+    await repository.refresh({ discard: true });
+    expect(await moon.embedding_status()).toBe("missing");
+
+    if (change?.op !== "write") throw new Error("An embedding was expected.");
+    await store.write(change.path, change.text);
+    await repository.refresh();
+    expect(repository.get("moon")).toBe(moon);
+    expect(await moon.embedding_status()).toBe("current");
+    await store.write(change.path, "{}");
+    await repository.refresh();
+    expect(await moon.embedding_status()).toBe("missing");
+  });
+
+  it("can use another model, and compute again what is up to date", async () => {
+    const { repository } = await open(files, { classes });
+    const moon = repository.get("moon")!;
+    const embedder = subjects();
+    expect(await repository.embed({ embedder, scope: moon })).toBe(1);
+    expect(await repository.embed({ embedder, scope: moon })).toBe(0);
+    expect(await repository.embed({ embedder, scope: moon, force: true })).toBe(1);
+    expect(await moon.read_embedding()).toMatchObject({ model: embedder.model });
+    expect(moon.embedded_text()).toContain("Moon");
   });
 
   it("gives the closest nodes outside the branch", async () => {

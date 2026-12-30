@@ -19,6 +19,7 @@
     "paths": {
       "@openeugenia/mood": ["./src/index.ts"],
       "@openeugenia/mood/fs": ["./src/fs.ts"],
+      "@openeugenia/mood/text": ["./src/text/index.ts"],
       "@openeugenia/mood/benchmark": ["./src/benchmark.ts"],
       "@openeugenia/mood/react": ["./src/react/index.ts"]
     }

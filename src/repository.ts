@@ -6,19 +6,24 @@ import type { AiProvider, Embedder, Transcriber } from "./ai.ts";
 import { installClasses } from "./classes.ts";
 import { AiError, ConflictError, MoodError } from "./errors.ts";
 import {
-  attributeIssues,
   Discussion,
   documentOf,
-  issuesMessage,
   Node,
   place,
   rewriteBody,
   type NewAttributes,
+  type NewNodeOptions,
   type NodeClass,
   type Placement,
   type Scope,
+  type Visibility,
 } from "./node.ts";
-import { embedNodes, type EmbedOptions } from "./search/embeddings.ts";
+import {
+  EMBEDDING_FILE,
+  embedNodes,
+  forgetEmbedding,
+  type EmbedOptions,
+} from "./search/embeddings.ts";
 import { search, searchedNodes, type SearchOptions, type SearchResult } from "./search/search.ts";
 import type { FileChange, FileStore } from "./store.ts";
 import { MarkdownDocument } from "./text/document.ts";
@@ -38,7 +43,6 @@ import {
   rebase,
 } from "./text/paths.ts";
 import { slugify } from "./text/slug.ts";
-import { timestamp } from "./text/time.ts";
 import { ulid } from "./text/ulid.ts";
 import { validateRepository, type Problem } from "./validate.ts";
 
@@ -54,6 +58,8 @@ export interface RepositoryOptions {
   embedder?: Embedder;
   /** Model that transcribes recordings, chosen by the user too. */
   transcriber?: Transcriber;
+  /** Folder where new discussions are written (default: `discussions`). */
+  discussionsFolder?: string;
   /** Clock, for tests. */
   now?: () => Date;
 }
@@ -77,7 +83,7 @@ const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith(".md")
 
 export class Repository implements Scope {
   /** Folder of the discussions. */
-  readonly discussionsFolder = "discussions";
+  readonly discussionsFolder: string;
   /** Installed classes, by type. */
   readonly classes: ReadonlyMap<string, NodeClass>;
   readonly ai: AiProvider | undefined;
@@ -89,6 +95,8 @@ export class Repository implements Scope {
   /** The files as they are in the store: their text, or `null` for those that are not read. */
   #saved = new Map<string, string | null>();
   #files = new Map<string, Entry>();
+  /** What the store said of the files when they were read. */
+  #stamps = new Map<string, string>();
   /** The nodes by folder. */
   #nodes = new Map<string, Node>();
   #structure: Structure | undefined;
@@ -104,6 +112,7 @@ export class Repository implements Scope {
     this.ai = options.ai;
     this.embedder = options.embedder;
     this.transcriber = options.transcriber;
+    this.discussionsFolder = options.discussionsFolder ?? "discussions";
     this.now = options.now ?? (() => new Date());
   }
 
@@ -114,33 +123,107 @@ export class Repository implements Scope {
   }
 
   async #load(): Promise<void> {
-    const paths = await this.#store.list();
-    const batch = 64;
-    for (let i = 0; i < paths.length; i += batch) {
-      const texts = await Promise.all(
-        paths
-          .slice(i, i + batch)
-          .map(
-            async (path) => [path, isMarkdown(path) ? await this.#store.read(path) : null] as const,
-          ),
-      );
-      for (const [path, text] of texts) {
-        this.#saved.set(path, text);
-        this.#files.set(path, text === null ? { origin: path } : { text });
-        if (text !== null && isNodeFile(path)) this.#addNode(path, MarkdownDocument.parse(text));
-      }
-    }
+    this.#saved = await this.#readStore();
+    this.#files = entriesOf(this.#saved);
+    for (const [path, text] of this.#saved)
+      if (text !== null && isNodeFile(path)) this.#readNode(path, text);
   }
 
-  #addNode(file: string, document: MarkdownDocument): Node {
+  /** The files as they are now in the store. Those that did not change are not read again. */
+  async #readStore(): Promise<Map<string, string | null>> {
+    const paths = await this.#store.list();
+    const stamps = new Map<string, string>();
+    const read = async (path: string): Promise<[string, string | null]> => {
+      const stamp = this.#store.stamp?.(path);
+      if (stamp !== undefined) stamps.set(path, stamp);
+      if (!isMarkdown(path)) return [path, null];
+      const known = this.#saved.get(path);
+      if (stamp !== undefined && this.#stamps.get(path) === stamp && typeof known === "string")
+        return [path, known];
+      return [path, await this.#store.read(path)];
+    };
+    const files: [string, string | null][] = [];
+    const batch = 64;
+    for (let i = 0; i < paths.length; i += batch)
+      files.push(...(await Promise.all(paths.slice(i, i + batch).map(read))));
+    for (const path of new Set([...this.#files.keys(), ...paths])) {
+      if (basename(path) !== EMBEDDING_FILE) continue;
+      const entry = this.#files.get(path);
+      const stamp = stamps.get(path);
+      const isSame = stamp !== undefined && this.#stamps.get(path) === stamp;
+      if (entry && "origin" in entry && isSame) continue;
+      const node = this.#nodes.get(dirname(path));
+      if (node) forgetEmbedding(node);
+    }
+    this.#stamps = stamps;
+    return new Map(files);
+  }
+
+  /**
+   * Reads again what was changed in the store by someone else. The changes that are not saved are
+   * kept, unless `discard` is true: `save()` then says if both changed the same file.
+   */
+  refresh(options: { discard?: boolean } = {}): Promise<void> {
+    const refreshed = this.#saving.then(() => this.#refresh(options.discard ?? false));
+    this.#saving = refreshed.catch(() => undefined);
+    return refreshed;
+  }
+
+  async #refresh(discard: boolean): Promise<void> {
+    const now = await this.#readStore();
+    const files = entriesOf(now);
+    if (!discard) {
+      const text = (entry: Entry | undefined): string | null | undefined =>
+        entry && ("text" in entry ? entry.text : null);
+      for (const change of this.#changesOf(this.#files)) {
+        const paths = change.op === "move" ? [change.from, change.to] : [change.path];
+        for (const path of paths) {
+          const entry = this.#files.get(path);
+          if (text(entry) === text(files.get(path))) continue; // saved in the meantime
+          // What it was made from is kept too, to notice a conflict.
+          const saved = this.#saved.get(path);
+          if (saved === undefined) now.delete(path);
+          else now.set(path, saved);
+          if (entry) files.set(path, entry);
+          else files.delete(path);
+        }
+      }
+    }
+    let changed = files.size !== this.#files.size;
+    for (const [path, entry] of files) {
+      const before = this.#files.get(path);
+      if (before && "text" in entry && "text" in before && before.text === entry.text) continue;
+      if (before && "origin" in entry && "origin" in before) continue;
+      changed = true;
+    }
+    this.#saved = now;
+    this.#files = files;
+    if (!changed) return;
+    for (const node of [...this.#nodes.values()]) {
+      const entry = files.get(joinPath(node.path, INDEX));
+      if (entry && "text" in entry && entry.text === node.toString()) continue;
+      this.#nodes.delete(node.path);
+      place(node, null, node.path);
+    }
+    for (const [path, entry] of files)
+      if ("text" in entry && isNodeFile(path) && !this.#nodes.has(dirname(path)))
+        this.#readNode(path, entry.text);
+    this.#structure = undefined;
+    this.#changed();
+  }
+
+  #readNode(file: string, text: string): void {
+    const document = MarkdownDocument.parse(text);
     const { type } = document.data;
     // A node whose class is not installed is read as a `Node`.
     const Class = (typeof type === "string" ? this.classes.get(type) : undefined) ?? Node;
-    const node = new Class(document);
-    place(node, this, dirname(file));
-    this.#nodes.set(node.path, node);
+    this.#place(new Class(document), dirname(file));
+  }
+
+  #place(node: Node, path: string): void {
+    place(node, this, path);
+    this.#nodes.set(path, node);
     this.#structure = undefined;
-    return node;
   }
 
   // -------------------------------------------------------------------------
@@ -269,10 +352,10 @@ export class Repository implements Scope {
   }
 
   /** Nodes whose description is to write again, the deepest first. */
-  async staleDescriptions(): Promise<Node[]> {
+  async staleDescriptions(audience: Visibility = "private"): Promise<Node[]> {
     const stale: Node[] = [];
     for (const node of this.#tree.all) {
-      const status = await node.description_status();
+      const status = await node.description_status(audience);
       const missing = status === "missing" && node.class.described_from === "children";
       if (status === "stale" || missing) stale.push(node);
     }
@@ -294,8 +377,9 @@ export class Repository implements Scope {
    * number. Those already computed are kept if a request fails.
    */
   async embed(options: EmbedOptions & { scope?: Scope } = {}): Promise<number> {
-    if (!this.embedder) throw new AiError("Computing embeddings needs a model.");
-    return embedNodes(this, this.embedder, searchedNodes(options.scope ?? this), options);
+    const { embedder = this.embedder, scope = this } = options;
+    if (!embedder) throw new AiError("Computing embeddings needs a model.");
+    return embedNodes(this, embedder, searchedNodes(scope), options);
   }
 
   // -------------------------------------------------------------------------
@@ -306,7 +390,7 @@ export class Repository implements Scope {
   add<C extends NodeClass>(
     type: C,
     attributes: NewAttributes<C>,
-    options: Placement & { content?: string } = {},
+    options: Placement & NewNodeOptions = {},
   ): InstanceType<C> {
     return this.create(type, attributes, options);
   }
@@ -315,31 +399,31 @@ export class Repository implements Scope {
   create<C extends NodeClass>(
     type: C,
     attributes: NewAttributes<C>,
-    options: Placement & { content?: string; parent?: Node } = {},
+    options: Placement & NewNodeOptions & { parent?: Node } = {},
   ): InstanceType<C> {
-    if (this.classes.get(type.type) !== type)
-      throw new MoodError(`The class “${type.type}” is not installed in this repository.`);
+    type = this.#installed(type);
     const parent = options.parent ?? null;
     if (parent && !parent.class.accepts(type))
       throw new MoodError(`A node of type “${parent.type}” cannot contain a “${type.type}”.`);
-    const now = timestamp(this.now());
-    const data: Record<string, unknown> = {
-      id: ulid(this.now().getTime()),
-      type: type.type,
-      ...(type.version > 1 ? { type_version: type.version } : {}),
-      ...(attributes as Record<string, unknown>),
-      created_at: now,
-      modified_at: now,
-    };
-    const parsed = type.schema.safeParse(data);
-    if (!parsed.success) throw new MoodError(issuesMessage(type, attributeIssues(parsed.error)));
+    if (options.id !== undefined && this.get(options.id))
+      throw new MoodError(`The identifier “${options.id}” is already used.`);
+    const node = type.make(attributes, { ...options, now: this.now() });
     const dir = this.#destination(parent, options.folder);
-    const title = typeof data.title === "string" ? data.title : type.type;
-    const path = joinPath(dir, type.folder_name(title, this.#taken(dir)));
-    const file = joinPath(path, INDEX);
-    const node = this.#addNode(file, MarkdownDocument.create(data, options.content));
+    const taken = this.#taken(dir);
+    const { name = type.folder_name(node.attributes.title ?? type.type, taken) } = options;
+    if (name === "" || /[/\\]/.test(name) || isReservedName(name) || taken.has(name.toLowerCase()))
+      throw new MoodError(`“${name}” cannot be the folder of a new node.`);
+    this.#place(node, joinPath(dir, name));
     this.record(node);
-    return node as InstanceType<C>;
+    return node;
+  }
+
+  /** The class itself, or the one of the user that replaces it: `Discussion`, for example. */
+  #installed<C extends NodeClass>(type: C): C {
+    const installed = this.classes.get(type.type);
+    if (installed && (installed === type || installed.prototype instanceof type))
+      return installed as C;
+    throw new MoodError(`The class “${type.type}” is not installed in this repository.`);
   }
 
   /** Puts a node, and all it contains, in another one. */
@@ -585,6 +669,9 @@ export class Repository implements Scope {
     if (conflicts.size > 0) throw new ConflictError([...conflicts]);
   }
 }
+
+const entriesOf = (files: ReadonlyMap<string, string | null>): Map<string, Entry> =>
+  new Map([...files].map(([path, text]) => [path, text === null ? { origin: path } : { text }]));
 
 /**
  * True for the `index.md` of a node: no folder on its path has a reserved name, except the one of

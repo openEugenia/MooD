@@ -13,7 +13,7 @@ import {
 } from "./derived.ts";
 import { descriptionFile } from "./description.ts";
 import { AiError, MoodError } from "./errors.ts";
-import { Node, type NodeClass, type Style } from "./node.ts";
+import { Node, type NodeClass, type Style, type Visibility } from "./node.ts";
 import { outlineByAi, outlineOfHeadings, type Outline, type OutlineOptions } from "./outline.ts";
 import { firstParagraph, markdownToText, truncate } from "./text/markdown.ts";
 import { basename, DERIVED_FOLDER, dirname, isUnder, joinPath } from "./text/paths.ts";
@@ -82,8 +82,10 @@ export class Reference extends Node {
     return summary ? summary.text : super.description;
   }
 
-  override async description_status(): Promise<DerivedStatus> {
-    return this.#own_description ? super.description_status() : this.tree_index_status();
+  override async description_status(audience: Visibility = "private"): Promise<DerivedStatus> {
+    return audience === "public" || this.#own_description
+      ? super.description_status(audience)
+      : this.tree_index_status();
   }
 
   /**
@@ -103,18 +105,27 @@ export class Reference extends Node {
     // Before the request: a change made while the model answers has to make the index stale.
     const made_from = await this.#index_sources();
     const outline = ai
-      ? await outlineByAi(ai, { title, text: this.#indexed_text() }, options)
+      ? await outlineByAi(ai, { title, text: this.indexed_text }, options)
       : outlineOfHeadings(title, full_text);
+    return this.#keep_index(outline, ai?.model, made_from);
+  }
 
+  /**
+   * Keeps an outline that another program made, as `make_tree_index()` does. Give the `text` it was
+   * made from if the reference may have changed in the meantime.
+   */
+  async write_tree_index(
+    outline: Outline,
+    options: { model?: string; text?: string } = {},
+  ): Promise<Section[]> {
+    return this.#keep_index(outline, options.model, await this.#index_sources(options.text));
+  }
+
+  #keep_index(outline: Outline, model: string | undefined, made_from: Fingerprints): Section[] {
     const repository = this.attached();
     writeSections(this, outline.children);
-    const text = outline.description || truncate(firstParagraph(full_text), 600) || title;
-    writeDerived(repository, this.#index_file, {
-      type: "summary",
-      text,
-      model: ai?.model,
-      made_from,
-    });
+    const text = outline.description || truncate(firstParagraph(this.full_text), 600) || this.title;
+    writeDerived(repository, this.#index_file, { type: "summary", text, model, made_from });
     // The summary of the index replaces the description written before it.
     repository.write(descriptionFile(this), null);
     return this.sections;
@@ -143,7 +154,7 @@ export class Reference extends Node {
    * What the model reads. The address is left out: it says nothing more, and would invite the
    * model to recall the page instead of reading the text.
    */
-  #indexed_text(): string {
+  get indexed_text(): string {
     const { authors, published_at } = this.attributes;
     return [
       `# ${this.title}`,
@@ -154,8 +165,8 @@ export class Reference extends Node {
   }
 
   /** (Links are left out: moving a node does not change what the reference says.) */
-  async #index_sources(): Promise<Fingerprints> {
-    return { [this.id]: await fingerprint(markdownToText(this.#indexed_text())) };
+  async #index_sources(text = this.indexed_text): Promise<Fingerprints> {
+    return { [this.id]: await fingerprint(markdownToText(text)) };
   }
 }
 

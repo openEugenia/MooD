@@ -10,6 +10,7 @@ import { askAi, type AiCall, type WritingOptions } from "./ai.ts";
 import type { Commands } from "./commands.ts";
 import { writeDerived, type DerivedStatus } from "./derived.ts";
 import {
+  describedNodes,
   describedText,
   descriptionFile,
   descriptionSources,
@@ -26,7 +27,13 @@ import {
   type CompareOptions,
   type Finding,
 } from "./search/compare.ts";
-import { embeddingStatus, rankByMeaning, readEmbedding } from "./search/embeddings.ts";
+import {
+  embeddedText,
+  embeddingStatus,
+  rankByMeaning,
+  readEmbedding,
+  type StoredEmbedding,
+} from "./search/embeddings.ts";
 import { searchedNodes, type SearchOptions, type SearchResult } from "./search/search.ts";
 import { MarkdownDocument } from "./text/document.ts";
 import { internalLinks, type ResolvedLink } from "./text/links.ts";
@@ -84,12 +91,31 @@ export type NewAttributes<C extends NodeClass> = Omit<z.input<C["schema"]>, Mana
 export interface Placement {
   /** Folder that only groups nodes, under the parent: `participants`. */
   folder?: string;
+  /** Name of the folder of a new node. By default, its class makes it from the title. */
+  name?: string;
+}
+
+export interface NewNodeOptions {
+  /** Markdown text. */
+  content?: string;
+  /** Its identifier, if the app gave it one already. */
+  id?: string;
 }
 
 export interface AttributeIssue {
   /** Attribute concerned: `["authors", 0]`. */
   attribute: (string | number)[];
   message: string;
+}
+
+/** Where a description comes from, when `describe()` did not write it. */
+export interface DescriptionOptions {
+  /** Whom it is for: with `public`, it is made from public nodes only. */
+  audience?: Visibility;
+  /** Model that wrote it; none for a text of the user. */
+  model?: string;
+  /** Keeps this text, even when what the node says or contains changes. */
+  locked?: boolean;
 }
 
 const DESCRIPTION_LENGTH = 220;
@@ -220,6 +246,26 @@ export class Node {
   /** Reads a node alone, outside any repository. */
   static parse<C extends NodeClass>(this: C, markdown: string): InstanceType<C> {
     return new this(MarkdownDocument.parse(markdown)) as InstanceType<C>;
+  }
+
+  /** A new node, outside any repository. `Repository.create()` puts one in its place. */
+  static make<C extends NodeClass>(
+    this: C,
+    attributes: NewAttributes<C>,
+    options: NewNodeOptions & { now?: Date } = {},
+  ): InstanceType<C> {
+    const { now = new Date(), id = ulid(now.getTime()), content } = options;
+    const data: Record<string, unknown> = {
+      id,
+      type: this.type,
+      ...(this.version > 1 ? { type_version: this.version } : {}),
+      ...(attributes as Record<string, unknown>),
+      created_at: timestamp(now),
+      modified_at: timestamp(now),
+    };
+    const parsed = this.schema.safeParse(data);
+    if (!parsed.success) throw new MoodError(issuesMessage(this, attributeIssues(parsed.error)));
+    return new this(MarkdownDocument.create(data, content)) as InstanceType<C>;
   }
 
   /** True if a node of this class can contain a node of the class `child`. */
@@ -356,6 +402,12 @@ export class Node {
     return stored ? stored.text : truncate(firstParagraph(this.full_text), DESCRIPTION_LENGTH);
   }
 
+  /** Its description for everyone, made from public nodes only; `undefined` if it has none. */
+  get public_description(): string | undefined {
+    if (this.visibility !== "public") return undefined;
+    return (this.#repository && readDescription(this.#repository, this, "public"))?.text;
+  }
+
   // -------------------------------------------------------------------------
   // Where it is
   // -------------------------------------------------------------------------
@@ -475,8 +527,19 @@ export class Node {
     return readEmbedding(this).then((stored) => stored?.vector ?? null);
   }
 
-  embedding_status(): Promise<DerivedStatus> {
-    return embeddingStatus(this, this.attached().embedder?.model);
+  /** Text whose meaning the vector holds. */
+  embedded_text(): string {
+    return embeddedText(this);
+  }
+
+  /** The same, with the model that computed it. Only vectors of one model can be compared. */
+  read_embedding(): Promise<StoredEmbedding | null> {
+    return readEmbedding(this);
+  }
+
+  /** Whether the vector is the one of the current text, for a model (the one of the repository). */
+  embedding_status(model = this.attached().embedder?.model): Promise<DerivedStatus> {
+    return embeddingStatus(this, model);
   }
 
   /** The nodes of `scope` whose meaning is the closest, apart from its own branch. */
@@ -558,7 +621,7 @@ export class Node {
   add<C extends NodeClass>(
     type: C,
     attributes: NewAttributes<C>,
-    options: Placement & { content?: string } = {},
+    options: Placement & NewNodeOptions = {},
   ): InstanceType<C> {
     return this.attached().create(type, attributes, { ...options, parent: this });
   }
@@ -629,10 +692,17 @@ export class Node {
     });
   }
 
-  /** Sums up the node: its content, or what it contains if its class says so. */
-  infer_description(): Promise<string> {
-    const children = this.class.described_from === "children" ? this.children : [];
-    const contained = children.map((c) => `- ${c.title}: ${c.description}`).join("\n");
+  /**
+   * Sums up the node: its content, or what it contains if its class says so. For a `public`
+   * audience, the model only reads public nodes.
+   */
+  infer_description(audience: Visibility = "private"): Promise<string> {
+    const children = describedNodes(this, audience);
+    const about = (c: Node): string =>
+      audience === "private" || c.class.described_from === "content"
+        ? c.description
+        : (c.public_description ?? truncate(firstParagraph(c.full_text), DESCRIPTION_LENGTH));
+    const contained = children.map((c) => `- ${c.title}: ${about(c)}`).join("\n");
     return this.ai({
       prompt: [
         `Describe “${this.title}” in at most three sentences, in the language of the text. Only say what is written below.`,
@@ -694,22 +764,45 @@ export class Node {
 
   /**
    * Writes the description of the node beside it, with what tells later whether it is up to date.
-   * Without a model, the description is returned but not kept.
+   * Without a model, the description is returned but not kept. A public node can have another one
+   * for a `public` audience, made from public nodes only.
    */
-  async describe(): Promise<string> {
+  async describe(audience: Visibility = "private"): Promise<string> {
     const repository = this.attached();
+    this.#check_audience(audience);
     // Before the request: a change made while the model answers has to make the result stale.
-    const made_from = await descriptionSources(repository, this);
-    const text = await this.infer_description();
+    const made_from = await descriptionSources(repository, this, audience);
+    const text = await this.infer_description(audience);
     const model = repository.ai?.model;
     if (model)
-      writeDerived(repository, descriptionFile(this), { type: "summary", text, model, made_from });
+      writeDerived(repository, descriptionFile(this, audience), {
+        type: "summary",
+        text,
+        model,
+        made_from,
+      });
     return text;
   }
 
+  /** Keeps a description that the user, or a program, wrote for the node as it is now. */
+  async write_description(text: string, options: DescriptionOptions = {}): Promise<void> {
+    const { audience = "private", model, locked = false } = options;
+    const repository = this.attached();
+    this.#check_audience(audience);
+    if (text.trim() === "") throw new MoodError("A description cannot be empty.");
+    const made_from = await descriptionSources(repository, this, audience);
+    const file = descriptionFile(this, audience);
+    writeDerived(repository, file, { type: "summary", text, model, locked, made_from });
+  }
+
+  #check_audience(audience: Visibility): void {
+    if (audience === "public" && this.visibility !== "public")
+      throw new MoodError(`“${this.title}” is private: it has no public description.`);
+  }
+
   /** Whether the stored description is up to date. */
-  description_status(): Promise<DerivedStatus> {
-    return descriptionStatus(this.attached(), this);
+  description_status(audience: Visibility = "private"): Promise<DerivedStatus> {
+    return descriptionStatus(this.attached(), this, audience);
   }
 
   /** Text that a description is made from: when it changes, the description is stale. */

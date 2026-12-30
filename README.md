@@ -20,9 +20,9 @@ tags: [mythology]
 
 Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-**Status:** this document is the specification of MooD, and its first four parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, and the [interface](#the-interface). Imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+**Status:** this document is the specification of MooD, and most of it is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, and the [interface](#the-interface). Imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
 
-MooD will become the library that [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on. Eugenia already applies many of these ideas in its own code, and it is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
+[Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on MooD: each of its wikis is a MooD repository. It is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
 ## Core classes: Node, Discussion and Message
 
@@ -333,6 +333,37 @@ export async function ask(repository: Repository) {
 - **The main package does not depend on Node.js**, so it also works in a browser. `folder()` reads a folder on disk; another kind of storage only has to implement the `FileStore` interface.
 - **Without a model, the fallbacks answer.** If a model fails or breaks the output format, the method throws an error instead of using the fallback.
 - **Attributes and methods of nodes are in snake_case**, like the keys of the frontmatter and the `/` commands. The rest of the library is in camelCase.
+
+An app that keeps the files itself, and calls the models with its own code, only gives MooD the results:
+
+```ts
+import { Category } from "./classes.ts";
+import { Reference, Repository, type FileStore } from "@openeugenia/mood";
+
+export async function update(store: FileStore) {
+  const repository = await Repository.open(store, { classes: [Category] });
+
+  for (const category of repository.find(Category)) {
+    await category.write_description("Written by the user.", { locked: true });
+    if (category.visibility === "public")
+      await category.write_description("For everyone.", { audience: "public", model: "a-model" });
+  }
+  for (const reference of repository.find(Reference))
+    await reference.write_tree_index(
+      { title: reference.title, description: "What it says.", children: [] },
+      { model: "a-model", text: reference.indexed_text },
+    );
+
+  const { changes } = repository; // To write in the storage of the app
+  await repository.refresh({ discard: true }); // Reads what changed in the store
+  return changes;
+}
+```
+
+- **`refresh()` follows a store that other programs change.** The changes that are not saved are kept, unless `discard` is true. If the store gives a `stamp()` for each file, such as its SHA in git, only the files that changed are read again.
+- **A locked description is always up to date**: it stays as it was written, whatever changes below it.
+- **`text` is what the model has read.** If the reference changed in the meantime, its new index is stale.
+- **`@openeugenia/mood/text`** gives the functions on paths, links and identifiers, for the app's own files.
 
 The [`examples/`](examples) folder contains the classes and a small repository for two of the examples below: the author, and Eugenia.
 
@@ -659,7 +690,7 @@ library/
 
 [Eugenia](https://github.com/openEugenia/eugenia) helps people extract, structure and remember what they learn. They keep their data in their own git repositories, and are assisted by an AI of their choice: Mistral, Claude, an OpenAI-compatible server, or a local model with Ollama.
 
-With MooD, Eugenia only has to define four classes. The others come from the core and from the shared classes.
+Eugenia only defines four classes, and adds a few attributes to `Reference`, `Discussion` and `Message`. The rest comes from the core and from the shared classes.
 
 ```mermaid
 classDiagram
@@ -719,7 +750,7 @@ References and discussions appear in the graph next to the node they relate to, 
 
 #### Methods for each class
 
-The same field behaves differently depending on the node, which is polymorphism at work. These commands exist in Eugenia today:
+The same field behaves differently depending on the node, which is polymorphism at work. These are the commands of Eugenia:
 
 | Class | A message | Its own commands |
 |---|---|---|
@@ -732,15 +763,13 @@ The same field behaves differently depending on the node, which is polymorphism 
 
 The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which correspond to the methods of `Node`.
 
-#### From Eugenia today to MooD
+#### What still differs in the interface
 
-| | Eugenia today | With MooD |
+The files of Eugenia follow this document. Its interface came first, and still has its own graph:
+
+| | Eugenia today | With the interface of MooD |
 |---|---|---|
-| Classes | fixed types in the code of the app | TypeScript classes, with inheritance, installed as packages |
-| References | `type: source`, cited in `sources`, <kbd>S</kbd> key and `/source` command | `type: reference`, cited in `references`, <kbd>R</kbd> key and `/reference` command |
-| Messages | side by side in the folder of the discussion, linked by a `parent` field | each message contains its replies |
-| Quizzes and saved questions | a single file each | discussions like the others |
-| Sections of a reference | known by the reference and their path in its index | nodes with their own identifier |
+| References | called sources: <kbd>S</kbd> key and `/source` command | <kbd>R</kbd> key and `/reference` command |
 | Knowledge to extract | proposed while the reference is indexed | proposed by Eugenia, in a separate request |
 | Search | the AI reads the tree and compares meanings; keywords are only in the search page | the user chooses among the three |
 | What the AI reads in a discussion | the whole wiki | the tree of the node by default, or the scope chosen by the user |
@@ -753,17 +782,17 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
 3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
 4. **Interface** (done): the graph, extracted from Eugenia as a component.
-5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.
+5. **Eugenia on MooD** (in progress): the wikis of Eugenia are MooD repositories, and the existing ones are converted (done). The interface of Eugenia uses the one of MooD (to do).
 6. **Imports** between repositories.
 7. **Landing page**, in the `page/` folder, published with GitHub Pages.
 
 Much of Eugenia moves into MooD, which makes Eugenia simpler and the shared parts reusable:
 
-| Part of Eugenia | Moves to MooD | Stays in Eugenia |
-|---|---|---|
-| `packages/core` | pages, tree, links, identifiers, validation, visibility, publication, embeddings, descriptions, discussions | mastery |
-| `packages/ai` | model providers, search, indexing and transcription of references | extraction of knowledge, flashcards, evaluation of answers |
-| `packages/web` | the graph, its cards and its navigation | quizzes, dashboard |
+| Part of Eugenia | Already in MooD | Still to move | Stays in Eugenia |
+|---|---|---|---|
+| `packages/core` | pages, tree, links, identifiers, validation, embeddings, descriptions, discussions, index of references | publication | mastery |
+| `packages/ai` | — | model providers, search, indexing and transcription of references | extraction of knowledge, flashcards, evaluation of answers |
+| `packages/web` | — | the graph, its cards and its navigation | quizzes, dashboard |
 
 ## Perspectives
 

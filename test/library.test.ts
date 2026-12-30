@@ -163,6 +163,30 @@ describe("the index of a reference", () => {
     expect(await a.tree_index_status()).toBe("stale");
   });
 
+  it("can be made elsewhere", async () => {
+    const { repository } = await open({
+      "a/index.md": file(
+        { id: "a", type: "reference", title: "Lilith" },
+        "Lilith comes from Sumer.",
+      ),
+    });
+    const a = repository.get("a") as Reference;
+    const origins = { title: "Origins", description: "She comes from Sumer.", children: [] };
+    const outline = { title: "Lilith", description: "On Lilith.", children: [origins] };
+    const [section] = await a.write_tree_index(outline, { model: "elsewhere-1" });
+    expect(section!.path).toBe("a/_index/origins");
+    expect(a.description).toBe("On Lilith.");
+    expect(await a.tree_index_status()).toBe("current");
+    expect(repository.read("a/_index/index.md")).toContain("model: elsewhere-1");
+    // Made again: the section is still there, with its identifier.
+    expect(await a.write_tree_index(outline)).toEqual([section]);
+    // The text that was read is not the one of the reference any more.
+    const text = a.indexed_text;
+    a.write(`${a.content}\n\nMore.`);
+    await a.write_tree_index(outline, { model: "elsewhere-1", text });
+    expect(await a.tree_index_status()).toBe("stale");
+  });
+
   it("gives the description, unless one was written after it", async () => {
     const { repository } = await open(files, {
       ai: fake(({ prompt }) => (prompt.includes("<source>") ? outline : "A description.")),

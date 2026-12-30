@@ -6,6 +6,11 @@ export interface FileStore {
   read(path: string): Promise<string>;
   /** Content of a file of any kind. */
   readBytes(path: string): Promise<Uint8Array>;
+  /**
+   * Something that changes with the content of a file, if it is known without reading it: its SHA
+   * in git, for example. `Repository.refresh()` then only reads the files that changed.
+   */
+  stamp?(path: string): string | undefined;
   /** Creates or replaces a text file, and its folders. */
   write(path: string, text: string): Promise<void>;
   /** Moves a file of any kind. */

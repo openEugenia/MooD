@@ -18,6 +18,10 @@
       "types": "./dist/fs.d.ts",
       "default": "./dist/fs.js"
     },
+    "./text": {
+      "types": "./dist/text/index.d.ts",
+      "default": "./dist/text/index.js"
+    },
     "./benchmark": {
       "types": "./dist/benchmark.d.ts",
       "default": "./dist/benchmark.js"

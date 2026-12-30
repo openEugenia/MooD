@@ -12,8 +12,9 @@ import { joinPath } from "../text/paths.ts";
 import { timestamp } from "../text/time.ts";
 import { indexed } from "./keywords.ts";
 
-interface StoredEmbedding {
+export interface StoredEmbedding {
   model: string;
+  generated_at?: string;
   made_from: Fingerprints;
   vector: Float32Array;
 }
@@ -21,11 +22,15 @@ interface StoredEmbedding {
 /** Longest text sent for a node, in characters. The end of a long text is in its sections. */
 const MAX_TEXT = 16_000;
 
-const embeddingFile = (node: Node): string => joinPath(node.path, "_embedding.json");
-const embeddedText = (node: Node): string => indexed(node).text.slice(0, MAX_TEXT);
+export const EMBEDDING_FILE = "_embedding.json";
+const embeddingFile = (node: Node): string => joinPath(node.path, EMBEDDING_FILE);
+export const embeddedText = (node: Node): string => indexed(node).text.slice(0, MAX_TEXT);
 
 /** Like the Markdown files, the embeddings are read once. */
 const cache = new WeakMap<Node, StoredEmbedding | null>();
+
+/** To read it again: its file changed. */
+export const forgetEmbedding = (node: Node): void => void cache.delete(node);
 
 export async function readEmbedding(node: Node): Promise<StoredEmbedding | null> {
   const known = cache.get(node);
@@ -49,11 +54,15 @@ export async function embeddingStatus(
 }
 
 export interface EmbedOptions {
+  /** By default, the one of the repository. */
+  embedder?: Embedder;
+  /** Also computes the embeddings that are up to date. */
+  force?: boolean;
   /** Called after each request, with the number of nodes already done. */
   onProgress?: (progress: { done: number; total: number }) => void;
 }
 
-/** Computes the embeddings that are missing or stale, and returns their number. */
+/** Computes the embeddings that are missing or stale (all of them with `force`): their number. */
 export async function embedNodes(
   repository: Repository,
   embedder: Embedder,
@@ -63,7 +72,8 @@ export async function embedNodes(
   const todo: { node: Node; text: string }[] = [];
   for (const node of nodes) {
     const status = await embeddingStatus(node, embedder.model);
-    if (status === "missing" || status === "stale") todo.push({ node, text: embeddedText(node) });
+    const isWanted = status === "missing" || status === "stale" || options.force;
+    if (isWanted && status !== "empty") todo.push({ node, text: embeddedText(node) });
   }
   let done = 0;
   for (const batch of batches(todo)) {
@@ -165,7 +175,7 @@ function serialize(
 /** An embedding that cannot be read is like a missing one: it will be computed again. */
 function parse(text: string): StoredEmbedding | null {
   try {
-    const { model, made_from, encoding, scale, vector } = JSON.parse(text) as Record<
+    const { model, generated_at, made_from, encoding, scale, vector } = JSON.parse(text) as Record<
       string,
       unknown
     >;
@@ -175,6 +185,7 @@ function parse(text: string): StoredEmbedding | null {
     const numbers = new Int8Array(base64ToBytes(vector).buffer);
     return {
       model,
+      ...(typeof generated_at === "string" ? { generated_at } : {}),
       made_from: made_from as Fingerprints,
       vector: Float32Array.from(numbers, (x) => x * scale),
     };

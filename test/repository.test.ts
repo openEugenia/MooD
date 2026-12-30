@@ -2,14 +2,17 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   Book,
+  ConflictError,
   Discussion,
   idOf,
   Library,
+  memoryStore,
   Message,
   MoodError,
   Node,
   Recording,
   Reference,
+  Repository,
   type NodeClass,
 } from "../src/index.ts";
 import { file, open } from "./helpers.ts";
@@ -334,6 +337,16 @@ describe("classes", () => {
     expect(() => repository.add(Other, { title: "x" })).toThrow(/not installed/);
   });
 
+  it("replace a built-in one wherever the library creates it", async () => {
+    class Talk extends Discussion {
+      static override type = "discussion";
+      static override schema = Discussion.schema.extend({ kind: z.string().optional() });
+    }
+    const { repository } = await open(tree, { classes: [Talk] });
+    const message = repository.get("a")!.discuss("Hello");
+    expect(message.discussion).toBeInstanceOf(Talk);
+  });
+
   it("migrate the nodes of an earlier version", async () => {
     class Person extends Node {
       static override type = "person";
@@ -366,5 +379,132 @@ describe("classes", () => {
     expect(repository.add(Person, { lastname: "Poe" }).attributes.type_version).toBe(2);
     expect(repository.find(Discussion)).toEqual([]);
     expect(repository.find(Message)).toEqual([]);
+  });
+});
+
+describe("new nodes", () => {
+  const NOW = new Date("2026-12-30T12:00:00Z");
+
+  it("can be made outside any repository", () => {
+    const node = Book.make(
+      { title: "Emma", authors: ["Jane Austen"] },
+      { content: "Notes.", id: "emma", now: NOW },
+    );
+    expect(node.repository).toBeNull();
+    expect(node.toString()).toBe(
+      "---\nid: emma\ntype: book\ntitle: Emma\nauthors: [Jane Austen]\ncreated_at: 2026-12-30T12:00:00Z\nmodified_at: 2026-12-30T12:00:00Z\n---\n\nNotes.\n",
+    );
+    expect(Node.make({}).id).toMatch(/^\w{26}$/);
+    expect(() => Book.make({ title: 3 } as never)).toThrow(MoodError);
+  });
+
+  it("have the identifier, the text and the folder that are given", async () => {
+    const { repository } = await open(tree);
+    const node = repository.add(
+      Node,
+      { title: "E" },
+      { id: "e", content: "Text.", folder: "group", name: "some-name" },
+    );
+    expect(node).toMatchObject({ id: "e", content: "Text.", path: "group/some-name" });
+    const change = (id: string, name: string) => () =>
+      repository.add(Node, { title: "F" }, { id, name });
+    expect(change("a", "f")).toThrow("already used");
+    for (const name of ["a", "A", "", "x/y", "_x"]) expect(change("f", name)).toThrow("folder");
+    expect(repository.get("f")).toBeUndefined();
+  });
+
+  it("are discussions in the folder of the discussions", async () => {
+    const { repository } = await open(tree, { discussionsFolder: "talks" });
+    const message = repository.get("a")!.discuss("Why?");
+    expect(message.path).toBe("talks/why/1");
+  });
+});
+
+describe("a store changed by someone else", () => {
+  const write = (id: string, text: string): string =>
+    file({ id, type: "node", title: id.toUpperCase() }, text);
+
+  it("is read again, without what did not change", async () => {
+    const { repository, store } = await open(tree);
+    const [b, c, d] = ["b", "c", "d"].map((id) => repository.get(id)!);
+    let calls = 0;
+    repository.subscribe(() => calls++);
+    await repository.refresh();
+    await Promise.resolve();
+    expect(calls).toBe(0);
+
+    await store.write("a/b/c/index.md", write("c", "Changed."));
+    await store.write("e/index.md", write("e", "New."));
+    await store.remove("d/index.md");
+    await repository.refresh();
+    await Promise.resolve();
+    expect(calls).toBe(1);
+    expect(repository.get("b")).toBe(b);
+    expect(repository.get("c")!.content).toBe("Changed.");
+    expect(repository.get("c")).not.toBe(c);
+    expect(repository.get("e")!.content).toBe("New.");
+    expect(d!.repository).toBeNull();
+    expect(repository.changes).toEqual([]);
+  });
+
+  it("only reads the files whose stamp changed", async () => {
+    const memory = memoryStore(tree);
+    const read: string[] = [];
+    const store = {
+      ...memory,
+      read: (path: string) => (read.push(path), memory.read(path)),
+      stamp: (path: string) => `${memory.files.get(path)!.length}`,
+    };
+    const repository = await Repository.open(store);
+    read.length = 0;
+    await store.write("d/index.md", write("d", "Changed by someone else."));
+    await repository.refresh();
+    expect(read).toEqual(["d/index.md"]);
+    expect(repository.get("d")!.content).toBe("Changed by someone else.");
+  });
+
+  it("does not lose the changes that are not saved, nor hide a conflict", async () => {
+    const { repository, store } = await open(tree);
+    repository.get("a")!.write("Mine.");
+    await store.write("d/index.md", write("d", "Theirs."));
+    await repository.refresh();
+    expect(repository.get("a")!.content).toBe("Mine.");
+    expect(repository.get("d")!.content).toBe("Theirs.");
+    await repository.save();
+
+    repository.get("a")!.write("Mine again.");
+    await store.write("a/index.md", write("a", "Theirs."));
+    await repository.refresh();
+    expect(repository.get("a")!.content).toBe("Mine again.");
+    await expect(repository.save()).rejects.toThrow(ConflictError);
+
+    await repository.refresh({ discard: true });
+    expect(repository.get("a")!.content).toBe("Theirs.");
+    expect(repository.changes).toEqual([]);
+  });
+
+  it("can hold the changes already, when another program wrote them", async () => {
+    const { repository, store } = await open(tree);
+    repository.get("b")!.rename("Better");
+    for (const change of repository.changes) {
+      if (change.op === "write") await store.write(change.path, change.text);
+      else if (change.op === "move") await store.move(change.from, change.to);
+      else await store.remove(change.path);
+    }
+    const b = repository.get("b");
+    await repository.refresh();
+    expect(repository.changes).toEqual([]);
+    expect(repository.get("b")).toBe(b);
+    expect(repository.at("a/better/c")!.id).toBe("c");
+  });
+
+  it("gives back what a cancelled change moved", async () => {
+    const { repository } = await open(tree);
+    repository.get("b")!.move(repository.get("d")!);
+    repository.get("a")!.remove();
+    await repository.refresh({ discard: true });
+    expect(repository.tree().map((n) => n.path)).toEqual(["a", "a/b", "a/b/c", "d"]);
+    expect(repository.get("a")!.content).toContain("(b/c/index.md)");
+    expect(repository.changes).toEqual([]);
   });
 });
