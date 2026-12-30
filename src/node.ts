@@ -6,7 +6,8 @@
  * `/` commands of the interface.
  */
 import { z } from "zod";
-import { askAi, type AiCall } from "./ai.ts";
+import { askAi, type AiCall, type WritingOptions } from "./ai.ts";
+import type { Commands } from "./commands.ts";
 import { writeDerived, type DerivedStatus } from "./derived.ts";
 import {
   describedText,
@@ -37,10 +38,25 @@ import { ulid } from "./text/ulid.ts";
 
 export type Visibility = "public" | "private";
 
-/** How the interface draws the nodes of a class. */
+/**
+ * Shape of a card: a plain `card`, a `folder` that holds others, a small `slip`, a `sheet` with
+ * square corners, a dashed `part` of something, or the `bubble` of a message.
+ */
+export type Shape = "card" | "folder" | "slip" | "sheet" | "part" | "bubble";
+
+/**
+ * How the interface draws the nodes of a class. A subclass has the color, the shape and the field
+ * of its parent class, unless it gives its own.
+ */
 export interface Style {
+  /** Any CSS color. Without one, the interface chooses it. */
   color?: string;
-  shape?: string;
+  shape?: Shape;
+  /** Name of the class on the cards (by default, its type), and its plural. */
+  label?: string;
+  plural?: string;
+  /** What a message written on the node does, in a few words. */
+  field?: string;
 }
 
 /** Nodes that a method may read: a node and what it contains, or a whole repository. */
@@ -78,6 +94,9 @@ export interface AttributeIssue {
 
 const DESCRIPTION_LENGTH = 220;
 
+/** Discussions stay grey, so that the content stands out. */
+const GREY = "#898781";
+
 /** For the repository only: puts a node at a path. */
 export let place: (node: Node, repository: Repository | null, path: string) => void;
 /** For the repository only: replaces the text of a node whose links were rewritten. */
@@ -113,7 +132,78 @@ export class Node {
   static order_by: string | undefined = undefined;
   /** False for nodes that searches leave out, with everything they contain. */
   static searched = true;
-  static style: Style = {};
+  static style: Style = { shape: "card", field: "Start a discussion" };
+  /** Text proposed for a new node, in the interface. */
+  static template = "";
+  /** Methods offered behind `/`. A subclass inherits those of its parent class, and adds its own. */
+  static commands: Commands = {
+    discuss: {
+      description: "Start a discussion about it",
+      text: "message",
+      // Otherwise, writing a message is enough.
+      available: (node) => node.say !== Node.prototype.say,
+      run: (node, { input }) => node.discuss(input),
+    },
+    search: {
+      description: "Search in it",
+      text: "what to look for",
+      run: async (node, { input, reading }) =>
+        (await node.search(input, reading)).map((r) => ({
+          node: r.node,
+          reason: `Found by ${r.found_by.join(" and ")}`,
+        })),
+    },
+    describe: {
+      description: "Write its description",
+      available: (node) => node.repository?.ai !== undefined,
+      run: async (node) => void (await node.describe()),
+    },
+    find_references: {
+      description: "Find the references that back it",
+      choice: "where to look",
+      choices: (node) => node.other_branches(),
+      run: async (node, { input, reading }) => {
+        const found = await node.find_references(input, kindsOf(reading));
+        return found.map((f) => ({ node: f.passage, reason: f.reason }));
+      },
+    },
+    find_contradictions: {
+      description: "Find what contradicts it",
+      choice: "where to look",
+      available: (node) => node.repository?.ai !== undefined,
+      choices: (node) => node.other_branches(),
+      run: async (node, { input, reading }) => {
+        const found = await node.find_contradictions(input, kindsOf(reading));
+        return found.map((f) => ({ node: f.passage, reason: f.reason }));
+      },
+    },
+    rename: {
+      description: "Change its title",
+      text: "new title",
+      run: (node, { input }) => node.rename(input),
+    },
+    move: {
+      description: "Put it in another node",
+      choice: "new parent",
+      // A discussion follows the node it is about.
+      available: (node) => node.path !== "" && !(node instanceof Discussion),
+      choices: (node) => node.possible_parents(),
+      run: (node, { input }) => node.move(input),
+    },
+    remove: {
+      description: "Delete it",
+      available: (node) => node.path !== "",
+      confirm: (node) => {
+        const contained = node.tree().length - 1;
+        return `Delete “${node.title}”${contained > 0 ? ` and the ${contained} node(s) it contains` : ""}?`;
+      },
+      run: (node) => {
+        const next = node.parent ?? (node instanceof Discussion ? node.about : undefined);
+        node.remove({ recursive: true });
+        return next;
+      },
+    },
+  };
 
   static {
     place = (node, repository, path) => {
@@ -135,6 +225,12 @@ export class Node {
   /** True if a node of this class can contain a node of the class `child`. */
   static accepts(child: NodeClass): boolean {
     return this.children.some((c) => child === c || child.prototype instanceof c);
+  }
+
+  /** The class, then those it inherits from, up to `Node`. */
+  static lineage(): NodeClass[] {
+    const parent = Object.getPrototypeOf(this) as NodeClass;
+    return [this, ...(this === Node ? [] : parent.lineage())];
   }
 
   /** Name of the folder of a new node, among names already taken (in lowercase). */
@@ -305,6 +401,22 @@ export class Node {
     return this.tree();
   }
 
+  /** The nodes it can be moved to. */
+  possible_parents(): Node[] {
+    const own = new Set(this.tree());
+    return (this.#repository?.tree() ?? []).filter(
+      (n) => n !== this.parent && !own.has(n) && n.class.accepts(this.class),
+    );
+  }
+
+  /** The nodes that contain others, outside its own tree. */
+  other_branches(): Node[] {
+    const own = new Set(this.tree());
+    return (this.#repository?.tree() ?? []).filter(
+      (n) => !own.has(n) && n.children.length > 0 && !(n instanceof Message),
+    );
+  }
+
   /** The identifiers of other nodes in its attributes. */
   references(): NodeReference[] {
     return listReferences(this.class.schema, this.#document.data);
@@ -451,10 +563,18 @@ export class Node {
     return this.attached().create(type, attributes, { ...options, parent: this });
   }
 
+  /**
+   * What writing a message on this node does, in the interface: the most natural thing for its
+   * class. By default, a discussion starts. Returns the node to show.
+   */
+  say(message: string): Node | Promise<Node> {
+    return this.discuss(message);
+  }
+
   /** Starts a discussion about this node, and returns its first message. */
   discuss(message: string, options: { title?: string; author?: Role } = {}): Message {
     const repository = this.attached();
-    if (this.id === "") throw new MoodError("A node needs an identifier to be discussed.");
+    if (this.id === "") this.#patch({}); // written by hand: it gets the identifier it needs
     const title = options.title ?? truncate(firstParagraph(message) || message, 60);
     const discussion = repository.create(
       Discussion,
@@ -598,12 +718,24 @@ export class Node {
   }
 }
 
+/** The searches chosen by the user, for a method that is given its scope. */
+const kindsOf = ({ kinds }: SearchOptions): CompareOptions => (kinds ? { kinds } : {});
+
 export type Role = "user" | "ai";
 
 /** A reply in a discussion. It contains the messages that answer it: a discussion can branch. */
 export class Message extends Node {
   static override type = "message";
   static override children: NodeClass[] = [Message];
+  static override style: Style = { color: GREY, shape: "bubble", field: "Reply" };
+  static override commands: Commands<Message> = {
+    answer: {
+      description: "Ask the AI for an answer",
+      available: (node) => node.author === "user" && node.repository?.ai !== undefined,
+      writes: true,
+      run: (node, { reading, signal, show }) => node.answer({ ...reading, signal, onText: show }),
+    },
+  };
   static override schema = Node.schema.extend({
     author: z.enum(["user", "ai"]),
     /** The nodes that an answer of the AI relies on. */
@@ -639,6 +771,10 @@ export class Message extends Node {
     return [...this.ancestors(), this].filter((n) => n instanceof Message);
   }
 
+  override say(message: string): Message {
+    return this.reply(message);
+  }
+
   /** Adds an answer to this message. Several answers make as many branches. */
   reply(message: string, options: { author?: Role; based_on?: readonly Node[] } = {}): Message {
     const { author = "user", based_on = [] } = options;
@@ -659,9 +795,10 @@ export class Message extends Node {
    * a search finds in its tree, or in the `scope` that is given. The nodes it relies on are linked
    * in the text, and listed in `based_on`.
    */
-  async answer(options: SearchOptions = {}): Promise<Message> {
+  async answer(options: SearchOptions & WritingOptions = {}): Promise<Message> {
     const { ai } = this.attached();
     if (!ai) throw new AiError("Answering a message needs a model.");
+    const { onText: _onText, signal: _signal, ...searching } = options;
     const { discussion } = this;
     const about = discussion?.about;
     const thread = this.thread();
@@ -671,7 +808,7 @@ export class Message extends Node {
     // "And its cycle?" only makes sense with the question before it.
     const questions = thread.filter((m) => m.author === "user").slice(-2);
     const results = await this.search(questions.map((m) => m.content).join("\n\n"), {
-      ...options,
+      ...searching,
       scope: { tree: () => scope.tree().filter((n) => !own.has(n)) },
     });
     const notes = new Set([...(about ? [about] : []), ...results.map((r) => r.node)]);
@@ -679,7 +816,9 @@ export class Message extends Node {
       ai,
       thread.map((m) => ({ author: m.author, text: m.content })),
       [...notes],
+      options,
     );
+    options.signal?.throwIfAborted();
     const reply = this.reply(said.text, { author: "ai", based_on: citedNotes(said) });
     return reply.write(linkNotes(said, reply.path));
   }
@@ -700,6 +839,7 @@ export class Message extends Node {
 export class Discussion extends Node {
   static override type = "discussion";
   static override children: NodeClass[] = [Message];
+  static override style: Style = { color: GREY, shape: "bubble", field: "Reply" };
   static override schema = Node.schema.extend({
     about: idOf(Node),
   });
@@ -718,6 +858,17 @@ export class Discussion extends Node {
   /** The messages that start it. Each one contains its replies. */
   get messages(): Message[] {
     return this.children.filter((n) => n instanceof Message);
+  }
+
+  /** Replies to the latest message. */
+  override say(message: string): Message {
+    const messages = this.tree().filter((n) => n instanceof Message);
+    const written = (m: Message): string => m.attributes.created_at ?? "";
+    const latest = messages.reduce<Message | undefined>(
+      (a, b) => (a && written(a) > written(b) ? a : b),
+      undefined,
+    );
+    return latest?.reply(message) ?? this.add(Message, { author: "user" }, { content: message });
   }
 
   override current_tree(): Node[] {

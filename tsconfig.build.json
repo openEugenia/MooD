@@ -8,6 +8,7 @@
     "sourceMap": true,
     "allowImportingTsExtensions": false,
     "rewriteRelativeImportExtensions": true,
+    "types": ["node"],
     "paths": {}
   },
   "include": ["src"]

@@ -1,8 +1,8 @@
 /** Answers based on what a search found, and on nothing else. */
-import { z } from "zod";
-import { requestAi, type AiProvider } from "../ai.ts";
+import { writeText, type AiProvider, type WritingOptions } from "../ai.ts";
 import type { Node } from "../node.ts";
-import { encodeLinkPath } from "../text/links.ts";
+import { encodeLinkPath, unlinkTargets } from "../text/links.ts";
+import { markdownToText } from "../text/markdown.ts";
 import { joinPath, relativePath } from "../text/paths.ts";
 import { placeOf } from "./tree.ts";
 
@@ -31,6 +31,7 @@ export async function answer(
   provider: AiProvider,
   conversation: readonly { author: string; text: string }[],
   nodes: readonly Node[],
+  { onText, signal }: WritingOptions = {},
 ): Promise<Answer> {
   const notes: Node[] = [];
   const blocks: string[] = [];
@@ -47,29 +48,43 @@ export async function answer(
     );
   }
   const messages = conversation.map(({ author, text: said }) => `${author}: ${said}`);
-  const text = await requestAi(provider, {
-    prompt: [
-      PROMPT,
-      `<notes>\n${blocks.join("\n\n") || "(nothing was found)"}\n</notes>`,
-      `<conversation>\n${messages.join("\n\n")}\n</conversation>`,
-    ].join("\n\n"),
-    output: z.string().trim().min(1),
+  const prompt = [
+    PROMPT,
+    `<notes>\n${blocks.join("\n\n") || "(nothing was found)"}\n</notes>`,
+    `<conversation>\n${messages.join("\n\n")}\n</conversation>`,
+  ].join("\n\n");
+  const text = await writeText(provider, prompt, {
+    // The numbers become links once the answer is complete: they say nothing before.
+    ...(onText ? { onText: (said) => onText(withoutNumbers(said)) } : {}),
+    ...(signal ? { signal } : {}),
   });
   return { text, notes };
 }
 
 /** The text of a node; for a long one, its description and its beginning. */
 function readText(node: Node): string {
-  const { full_text, description } = node;
+  const { description } = node;
+  // Copied in an answer, its relative links would lead nowhere: only their text is read.
+  const full_text = unlinkTargets(node.full_text, joinPath(node.path, "index.md"), () => true);
   if (full_text.length > MAX_NODE)
     return `${description}\n\n${full_text.slice(0, MAX_NODE).trimEnd()}\n[…]`;
-  return full_text.includes(description) ? full_text : `${description}\n\n${full_text}`.trim();
+  // (The description is often the beginning of the text, without its Markdown.)
+  return markdownToText(full_text).includes(description)
+    ? full_text
+    : `${description}\n\n${full_text}`.trim();
 }
 
 /** `[2]` or `[1, 3]`, but not the text of a link. */
 const NUMBERS = /\[(\d+(?:\s*,\s*\d+)*)\](?!\()/g;
 
 const numbersOf = (list: string): number[] => list.split(",").map((n) => Number(n.trim()));
+
+/** The beginning of an answer, without its numbers nor the one being written. */
+const withoutNumbers = (text: string): string =>
+  text
+    .replace(NUMBERS, "")
+    .replace(/\s*\[[\d,\s]*$/, "")
+    .replace(/ +([.,;:!?])/g, "$1");
 
 /** The notes that an answer relies on. */
 export function citedNotes({ text, notes }: Answer): Node[] {

@@ -23,6 +23,10 @@ export function idOf(target: Target): z.ZodString {
   return schema;
 }
 
+/** The class expected by a schema made by `idOf()`. */
+export const targetOf = (schema: z.core.$ZodType): Target | undefined =>
+  targets.get(schema as z.ZodString)?.target as Target | undefined;
+
 export interface NodeReference {
   /** Where the identifier is in the attributes: `["references", 0]`. */
   attribute: (string | number)[];
@@ -38,7 +42,7 @@ export function listReferences(
   attribute: (string | number)[] = [],
 ): NodeReference[] {
   if (value === undefined || value === null) return [];
-  const target = targets.get(schema as z.ZodString)?.target as Target | undefined;
+  const target = targetOf(schema);
   if (target) return typeof value === "string" ? [{ attribute, id: value, target }] : [];
   const def = (schema as z.core.$ZodTypes)._zod.def;
   switch (def.type) {

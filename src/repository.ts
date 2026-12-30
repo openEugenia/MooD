@@ -92,6 +92,11 @@ export class Repository implements Scope {
   /** The nodes by folder. */
   #nodes = new Map<string, Node>();
   #structure: Structure | undefined;
+  #revision = 0;
+  readonly #listeners = new Set<() => void>();
+  #notified = true;
+  /** The last `save()`: two of them never write at the same time. */
+  #saving: Promise<unknown> = Promise.resolve();
 
   private constructor(store: FileStore, options: RepositoryOptions) {
     this.#store = store;
@@ -136,6 +141,31 @@ export class Repository implements Scope {
     this.#nodes.set(node.path, node);
     this.#structure = undefined;
     return node;
+  }
+
+  // -------------------------------------------------------------------------
+  // Following the changes
+  // -------------------------------------------------------------------------
+
+  /** Increases with each change, to know whether what was computed from the nodes still holds. */
+  get revision(): number {
+    return this.#revision;
+  }
+
+  /** Calls `listener` after changes, once for those made together. Returns how to stop. */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+    return () => void this.#listeners.delete(listener);
+  }
+
+  #changed(): void {
+    this.#revision++;
+    if (!this.#notified) return;
+    this.#notified = false;
+    queueMicrotask(() => {
+      this.#notified = true;
+      for (const listener of [...this.#listeners]) listener();
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -359,6 +389,7 @@ export class Repository implements Scope {
     this.#rewriteLinks(node.path, (text, path) =>
       unlinkTargets(text, path, (target) => isUnder(node.path, target)),
     );
+    this.#changed();
   }
 
   /** Writes a text file that is not a node, such as a derived attribute; `null` deletes it. */
@@ -366,12 +397,16 @@ export class Repository implements Scope {
     if (isNodeFile(path)) throw new MoodError("A node is changed with its own methods.");
     if (text === null) this.#files.delete(path);
     else this.#files.set(path, { text });
+    this.#changed();
   }
 
   /** Keeps the current state of a node, to be saved. */
   record(node: Node): void {
     this.#files.set(joinPath(node.path, INDEX), { text: node.toString() });
-    if (this.#structure?.byId.get(node.id) !== node) this.#structure = undefined;
+    // An identifier or an order that changes moves the node among the others.
+    if (this.#structure?.byId.get(node.id) !== node || node.class.order_by)
+      this.#structure = undefined;
+    this.#changed();
   }
 
   /** Keeps the nodes written with an earlier version of their class, now up to date. */
@@ -430,6 +465,7 @@ export class Repository implements Scope {
       this.#nodes.set(n.path, n);
     }
     this.#structure = undefined;
+    this.#changed();
   }
 
   /** Rewrites the links of the files that mention a folder. */
@@ -458,10 +494,14 @@ export class Repository implements Scope {
 
   /** What `save()` will do. */
   get changes(): FileChange[] {
+    return this.#changesOf(this.#files);
+  }
+
+  #changesOf(files: ReadonlyMap<string, Entry>): FileChange[] {
     const moves: FileChange[] = [];
     const writes: FileChange[] = [];
     const kept = new Set<string>();
-    for (const [path, entry] of this.#files) {
+    for (const [path, entry] of files) {
       if ("origin" in entry) {
         kept.add(entry.origin);
         if (entry.origin !== path) moves.push({ op: "move", from: entry.origin, to: path });
@@ -479,10 +519,18 @@ export class Repository implements Scope {
 
   /**
    * Writes the changes to the store, and returns them. Nothing is written if one of the files
-   * was changed by someone else in the meantime.
+   * was changed by someone else in the meantime. What changes while the files are being written is
+   * left for the next call.
    */
-  async save(): Promise<FileChange[]> {
-    const { changes } = this;
+  save(): Promise<FileChange[]> {
+    const saved = this.#saving.then(() => this.#save());
+    this.#saving = saved.catch(() => undefined);
+    return saved;
+  }
+
+  async #save(): Promise<FileChange[]> {
+    const files = new Map(this.#files);
+    const changes = this.#changesOf(files);
     if (changes.length === 0) return changes;
     await this.#checkConflicts(changes);
 
@@ -507,10 +555,14 @@ export class Repository implements Scope {
     for (const d of deletes) if (!first.includes(d)) await this.#store.remove(d.path);
 
     this.#saved = new Map(
-      [...this.#files].map(([path, entry]) => [path, "text" in entry ? entry.text : null]),
+      [...files].map(([path, entry]) => [path, "text" in entry ? entry.text : null]),
     );
-    for (const [path, entry] of this.#files)
-      if ("origin" in entry) this.#files.set(path, { origin: path });
+    const moved = new Map(moves.map((m) => [m.from, m.to]));
+    for (const [path, entry] of this.#files) {
+      const to = "origin" in entry ? moved.get(entry.origin) : undefined;
+      if (to !== undefined) this.#files.set(path, { origin: to });
+    }
+    this.#changed();
     return changes;
   }
 

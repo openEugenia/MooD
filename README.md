@@ -20,7 +20,7 @@ tags: [mythology]
 
 Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-**Status:** this document is the specification of MooD, and its first three parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, and the [search](#search), which finds nodes and answers questions from them. The interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+**Status:** this document is the specification of MooD, and its first four parts are implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, and the [interface](#the-interface). Imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
 
 MooD will become the library that [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on. Eugenia already applies many of these ideas in its own code, and it is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
@@ -45,6 +45,7 @@ classDiagram
         Style style$
 
         move(parent)
+        say(message)
         discuss(message)
         search(query, options)
         infer_title()
@@ -73,6 +74,7 @@ classDiagram
 `Node` plays the role of the `Object` class: the simplest object, which all the others inherit from.
 
 - **`id`** never changes. The title and the folder can change without breaking references, which use the identifier.
+- **`say(message)`** does what is most natural for the class when someone writes on a node. By default, it starts a discussion, like `discuss(message)`.
 - **`style`** belongs to the class, not to each node (the `$` marks a class attribute). All the nodes of a class look alike, and content stays separate from presentation.
 - **`description`, `embedding`** and part of `relative_nodes` are **derived**: they can be computed again from the rest. Each one is stored with what tells whether it is up to date: the model that produced it, the date, and a fingerprint of the text it was made from.
 
@@ -224,6 +226,32 @@ A request to an AI has a **prompt**, an **output format** that the program check
 
 What a method may write depends on what it produces. A derived attribute can be saved directly, since it can be computed again. New content is only **proposed**: the user decides whether to add it.
 
+### Commands and style
+
+A class says how the interface shows its nodes, and which methods it offers behind `/`:
+
+```ts
+import { Node, type Commands, type Style } from "@openeugenia/mood";
+
+export class Poem extends Node {
+  static override type = "poem";
+  static override style: Style = { color: "#7c5cd6", shape: "sheet" };
+  static override commands: Commands<Poem> = {
+    count_lines: { description: "Count its lines", run: (poem) => `${poem.count_lines()} lines` },
+  };
+
+  count_lines() {
+    return this.content.split("\n").length;
+  }
+}
+```
+
+- **A subclass inherits both**, and only gives what it changes. A class without a color gets one from the interface.
+- **`shape`** is `card`, `folder`, `slip`, `sheet`, `part` or `bubble`. `label` and `plural` replace the name of the class on the cards, and `field` is the hint in the field, such as “Your answer”.
+- **A command may need something after its name**: a text, with `text: "new title"`, or a node to choose, with `choice: "new parent"` and `choices`. `confirm` asks a question first, and `available` tells when the command makes sense.
+- **The result of a command is shown**: a node becomes the active card, several nodes are listed, and a sentence is displayed.
+- **`template`** is the text proposed for a new node, such as the two sections of a flashcard.
+
 ## Using the library
 
 The library opens a repository, checks it, changes it and writes the result.
@@ -257,7 +285,7 @@ import { folder } from "@openeugenia/mood/fs";
 import { askEmbeddings, askModel, askTranscription } from "./provider.ts";
 
 const repository = await Repository.open(folder("path/to/repository"), {
-  // Returns a value that follows `schema`, a JSON Schema
+  // Returns a value that follows `schema`, a JSON Schema. An optional `stream` shows answers as they are written
   ai: { model: "a-model", generate: ({ prompt, schema }) => askModel(prompt, schema) },
   // Returns a vector for each text
   embedder: { model: "an-embedding-model", embed: (texts) => askEmbeddings(texts) },
@@ -300,7 +328,8 @@ export async function ask(repository: Repository) {
 ```
 
 - **Changes stay in memory until `save()`**, which only writes the files that differ. It keeps the order of the keys, the comments, and the keys that the class does not know. Nothing is written if one of these files was changed by another program in the meantime.
-- **`save()` writes files, and does not commit them.** The user or the app decides when to commit.
+- **`save()` writes files, and does not commit them.** The user or the app decides when to commit. What changes while the files are being written is left for the next call.
+- **`subscribe()` tells when something has changed**, for an interface that shows the nodes.
 - **The main package does not depend on Node.js**, so it also works in a browser. `folder()` reads a folder on disk; another kind of storage only has to implement the `FileStore` interface.
 - **Without a model, the fallbacks answer.** If a model fails or breaks the output format, the method throws an error instead of using the fallback.
 - **Attributes and methods of nodes are in snake_case**, like the keys of the frontmatter and the `/` commands. The rest of the library is in camelCase.
@@ -314,6 +343,8 @@ pnpm install
 pnpm test
 pnpm typecheck
 pnpm build
+pnpm demo      # The interface, on the repositories of examples/
+pnpm test:e2e  # The interface, tested in a browser
 ```
 
 ### Benchmark
@@ -410,6 +441,20 @@ This check is cheap if each repository publishes the list of its files with thei
 
 MooD includes an interface, taken from Eugenia's: **a single graph from which everything is done**. It is drawn from the classes alone, so a new class gets its card, its children and its commands without any interface code.
 
+It is a React component, which fills the element that contains it:
+
+```tsx
+import { Repository } from "@openeugenia/mood";
+import { MoodGraph } from "@openeugenia/mood/react";
+import "@openeugenia/mood/react/graph.css";
+
+export const App = ({ repository }: { repository: Repository }) => (
+  <MoodGraph repository={repository} name="My wiki" />
+);
+```
+
+`react`, `react-dom`, `@xyflow/react`, `react-markdown` and `remark-gfm` are only needed for this component. An app can complete it with `renderCard`, `renderPage` and `menu`, make it read-only with `editable={false}`, and keep the address itself with `address` and `onNavigate`. Its colors follow those of the openEugenia charter when the page defines them, and can be changed with the `--mood-*` variables of the class `.mood`.
+
 ### What is on the screen
 
 The graph shows the surroundings of one node, the **active card**: the branch that leads to it, its siblings and its children.
@@ -434,11 +479,12 @@ The graph shows the surroundings of one node, the **active card**: the branch th
 
 - **The tree reads from left to right.** The branch of the active card lies on one straight line, with its siblings above and below.
 - **The active card is centered, at its real size.** The others move around it in a short animation, and show how many children they hide.
-- **References and discussions are folded** into two groups, above and below the children. Each shows its number of nodes, and unfolds when it becomes active.
+- **References and discussions are folded** into two groups, above and below the children. Each shows its number of nodes, and unfolds when it becomes active. The first one holds the nodes that this one refers to, and the references that refer to it.
+- **A node opened from the references of another one is shown there with all it contains**, so that going back to the left returns to where the user came from.
 - **The layout is computed.** Users never have to arrange the cards themselves.
 - **Each class has its own color and card shape**, from its `style`. Discussions stay grey, so that the content stands out.
 
-A card shows only what matters: the title, the description, what the node contains, its visibility, and a field to write in. The rest is on the page of the node, which opens in a window over the graph.
+A card shows only what matters: the title, the description, what the node contains, its visibility, and a field to write in. The rest is on the page of the node, which opens in a window over the graph: its text, its attributes, the nodes linked to it, and the problems to fix. The form that changes a node, or adds one, is also drawn from the attributes of its class.
 
 ### Moving around
 
@@ -455,18 +501,22 @@ The keyboard is enough to go anywhere, and a click on a card does the same.
 | <kbd>/</kbd> | list its commands |
 | <kbd>Space</kbd> | open its page |
 | <kbd>M</kbd> | open the menu: search, settings and everything else |
-| <kbd>Esc</kbd> | go back to the graph |
+| <kbd>Esc</kbd> | go back to the graph, or stop the AI while it writes |
 
-The active card is part of the address of the page, so any view can be shared or bookmarked.
+The active card is part of the address of the page, so any view can be shared or bookmarked. Moving around replaces the address. Opening a page or following a link adds a step to the history, so the Back button undoes it.
 
 ### Everything is a discussion
 
 Every card has a field to leave a prompt or ask for an action.
 
-- **Typing `/`** lists the methods of the node.
+- **Typing `/`** lists the methods of the node, and the nodes that can be added to it: `/category Astronomy` creates a category.
 - **Typing a message** does what is most natural for the class. In Eugenia, it starts a discussion on a category, answers the question of a flashcard, or replies to a message.
 
 The answer of the AI appears in a new card under the message as it is being written. The discussion grows in the same tree as the rest, and is browsed with the same keys.
+
+- **Each action is saved at once** in the files of the repository. Committing them is still up to the user or the app.
+- **The menu sets what the AI may read**, and the kinds of search. It goes back to the current tree when the page is opened again, so that nobody shares a whole repository by oversight.
+- **A picture from another site is shown as a link.** Loading it would tell that site who reads the page, and an answer written by an AI could use the address of a picture to send out what it has read.
 
 ## Examples
 
@@ -702,7 +752,7 @@ The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which
 1. **Core library** (done): `Node`, `Discussion` and `Message`, with reading, writing and validating Markdown files.
 2. **Shared classes** (done): `Library`, `Reference` and their subclasses, with the index of references and the transcription of recordings.
 3. **Search** (done): the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
-4. **Interface**: the graph, extracted from Eugenia as a component.
+4. **Interface** (done): the graph, extracted from Eugenia as a component.
 5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.
 6. **Imports** between repositories.
 7. **Landing page**, in the `page/` folder, published with GitHub Pages.

@@ -12,11 +12,25 @@ export interface AiProvider {
    * `AiError` with the reason `format`, so that a long text can be read in smaller parts.
    */
   generate(request: AiRequest): Promise<unknown>;
+  /**
+   * Answers a prompt with a text, piece by piece, so that an answer is shown while it is written.
+   * Without this method, `generate` is used, and the answer is shown when it is complete.
+   */
+  stream?(request: Omit<AiRequest, "schema">): AsyncIterable<string>;
 }
 
 export interface AiRequest {
   prompt: string;
   schema: Record<string, unknown>;
+  /** The user may stop the request. */
+  signal?: AbortSignal;
+}
+
+/** For a method that writes a text while the user watches. */
+export interface WritingOptions {
+  /** Called with the beginning of the text, longer each time. */
+  onText?: (text: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface AiCall<T extends z.ZodType> {
@@ -41,12 +55,13 @@ export async function askAi<T extends z.ZodType>(
  */
 export async function requestAi<T extends z.ZodType>(
   provider: AiProvider,
-  call: Pick<AiCall<T>, "prompt" | "output">,
+  call: Pick<AiCall<T>, "prompt" | "output"> & { signal?: AbortSignal },
 ): Promise<z.output<T>> {
   const schema = z.toJSONSchema(call.output) as Record<string, unknown>;
+  const signal = call.signal ? { signal: call.signal } : {};
   let answer: unknown;
   try {
-    answer = await provider.generate({ prompt: call.prompt, schema });
+    answer = await provider.generate({ prompt: call.prompt, schema, ...signal });
   } catch (cause) {
     throw failure(provider.model, cause);
   }
@@ -58,6 +73,30 @@ export async function requestAi<T extends z.ZodType>(
     );
   }
   return checked.data;
+}
+
+/** Asks the model for a text, and shows it as it is written if the model can. */
+export async function writeText(
+  provider: AiProvider,
+  prompt: string,
+  { onText, signal }: WritingOptions = {},
+): Promise<string> {
+  const output = z.string().trim().min(1);
+  const request = { prompt, ...(signal ? { signal } : {}) };
+  if (!onText || !provider.stream) return requestAi(provider, { ...request, output });
+  let text = "";
+  try {
+    for await (const piece of provider.stream(request)) {
+      signal?.throwIfAborted();
+      text += piece;
+      onText(text);
+    }
+  } catch (cause) {
+    throw failure(provider.model, cause);
+  }
+  if (text.trim() === "")
+    throw new AiError(`${provider.model} wrote nothing.`, { reason: "format" });
+  return text.trim();
 }
 
 /** A model chosen by the user to write down what is said in a recording. */

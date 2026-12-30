@@ -13,13 +13,15 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"],
+    "jsx": "react-jsx",
+    "types": ["node", "vite/client"],
     "allowImportingTsExtensions": true,
     "paths": {
       "@openeugenia/mood": ["./src/index.ts"],
       "@openeugenia/mood/fs": ["./src/fs.ts"],
-      "@openeugenia/mood/benchmark": ["./src/benchmark.ts"]
+      "@openeugenia/mood/benchmark": ["./src/benchmark.ts"],
+      "@openeugenia/mood/react": ["./src/react/index.ts"]
     }
   },
-  "include": ["src", "test", "examples", "benchmark"]
+  "include": ["src", "test", "examples", "benchmark", "demo", "e2e"]
 }

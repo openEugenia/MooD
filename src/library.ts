@@ -1,6 +1,7 @@
 /** Shared classes: a library, the references it contains, and the sections of a reference. */
 import { z } from "zod";
 import { transcribe } from "./ai.ts";
+import type { Commands } from "./commands.ts";
 import {
   derivedStatus,
   fingerprint,
@@ -12,15 +13,18 @@ import {
 } from "./derived.ts";
 import { descriptionFile } from "./description.ts";
 import { AiError, MoodError } from "./errors.ts";
-import { Node, type NodeClass } from "./node.ts";
+import { Node, type NodeClass, type Style } from "./node.ts";
 import { outlineByAi, outlineOfHeadings, type Outline, type OutlineOptions } from "./outline.ts";
 import { firstParagraph, markdownToText, truncate } from "./text/markdown.ts";
 import { basename, DERIVED_FOLDER, dirname, isUnder, joinPath } from "./text/paths.ts";
 import { paragraphs } from "./text/split.ts";
 
+const YELLOW = "light-dark(#eda100, #c98500)";
+
 /** A part of a reference: its text says what the reference says there. */
 export class Section extends Node {
   static override type = "section";
+  static override style: Style = { color: YELLOW, shape: "part" };
   static override children: NodeClass[] = [Section];
   static override order_by = "order";
   static override schema = Node.schema.extend({
@@ -39,6 +43,20 @@ export class Section extends Node {
 /** A document that nodes can cite. Its `kind` is enough when a subclass would add nothing. */
 export class Reference extends Node {
   static override type = "reference";
+  static override style: Style = { color: YELLOW, shape: "sheet" };
+  static override commands: Commands<Reference> = {
+    make_tree_index: {
+      description: "Turn its text into a tree of sections",
+      available: (node) => node.full_text !== "",
+      run: async (node, { show }) => {
+        await node.make_tree_index({
+          onProgress: ({ done, total, gathering }) =>
+            show(gathering ? "Gathering the topics" : `${done} of ${total} parts read`),
+        });
+        return node;
+      },
+    },
+  };
   static override children: NodeClass[] = [Section];
   static override schema = Node.schema.extend({
     kind: z.enum(["article", "book", "website", "video", "audio", "document", "other"]).optional(),
@@ -186,6 +204,17 @@ export class Book extends Reference {
 /** An audio or video recording, in the attached file. */
 export class Recording extends Reference {
   static override type = "recording";
+  static override commands: Commands<Recording> = {
+    build_transcription: {
+      description: "Write what is said in it",
+      available: (node) =>
+        node.attributes.file !== undefined && node.repository?.transcriber !== undefined,
+      run: async (node) => {
+        await node.build_transcription();
+        return node;
+      },
+    },
+  };
 
   /** What is said in the recording, once transcribed. */
   get transcription(): string {
@@ -242,6 +271,7 @@ export class Recording extends Reference {
 
 export class Library extends Node {
   static override type = "library";
+  static override style: Style = { color: YELLOW, shape: "folder", plural: "Libraries" };
   static override children: NodeClass[] = [Reference];
   static override described_from = "children" as const;
 }

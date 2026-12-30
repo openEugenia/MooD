@@ -21,18 +21,27 @@
     "./benchmark": {
       "types": "./dist/benchmark.d.ts",
       "default": "./dist/benchmark.js"
-    }
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    },
+    "./react/graph.css": "./dist/react/graph.css"
   },
   "types": "./dist/index.d.ts",
   "files": [
     "dist"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && cp src/react/graph.css dist/react/",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "demo": "vite demo",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "benchmark": "tsc -p tsconfig.build.json && node --experimental-strip-types --no-warnings benchmark/run.ts"
@@ -42,13 +51,45 @@
     "yaml": "^2.9.1"
   },
   "peerDependencies": {
+    "@xyflow/react": "^12.12.1",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "zod": "^4.0.0"
   },
+  "peerDependenciesMeta": {
+    "@xyflow/react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    },
+    "react-markdown": {
+      "optional": true
+    },
+    "remark-gfm": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/mdast": "^4.0.4",
     "@types/node": "^24.19.2",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@xyflow/react": "^12.12.1",
     "prettier": "^3.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
     "typescript": "^7.0.2",
+    "vite": "^8.3.8",
     "vitest": "^5.1.0",
     "zod": "^4.6.7"
   }

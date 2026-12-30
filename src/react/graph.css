@@ -1,0 +1,590 @@
+@import "@xyflow/react/dist/base.css";
+
+/*
+ * The interface of MooD. An app changes its colors and its fonts with `.mood { --mood-…: … }`; by
+ * default, they follow those of the openEugenia charter (`--oe-*`) when the page defines them.
+ */
+:where(.mood) {
+  --mood-bg: var(--oe-color-surface, light-dark(#f6f8fa, #171d25));
+  --mood-raised: var(--oe-color-surface-raised, light-dark(#ffffff, #232a33));
+  --mood-border: var(--oe-color-border, light-dark(#dde2e8, #353d47));
+  --mood-line: var(--oe-color-border-strong, light-dark(#96a0ab, #6b7682));
+  --mood-ink: var(--oe-color-text, light-dark(#11161d, #f6f8fa));
+  --mood-soft: var(--oe-color-text-muted, light-dark(#4f5965, #c2c9d1));
+  --mood-main: var(--oe-color-primary, light-dark(#2563eb, #7ea3f3));
+  --mood-on-main: var(--oe-color-on-primary, light-dark(#ffffff, #11161d));
+  --mood-danger: var(--oe-color-danger, light-dark(#c0293b, #f28b95));
+  --mood-font: var(--oe-font-sans, Inter, system-ui, -apple-system, "Segoe UI", sans-serif);
+  --mood-mono: var(--oe-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  --mood-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+.mood {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 20rem;
+  color: var(--mood-ink);
+  font: 0.875rem/1.4 var(--mood-font);
+}
+.mood *,
+.mood *::before,
+.mood *::after {
+  box-sizing: border-box;
+}
+.mood-canvas {
+  position: absolute;
+  inset: 0;
+  outline: none;
+}
+.mood p,
+.mood ul,
+.mood dl,
+.mood h2,
+.mood h3 {
+  margin: 0;
+}
+.mood button,
+.mood input,
+.mood select,
+.mood textarea {
+  color: inherit;
+  font: inherit;
+}
+.mood button {
+  cursor: pointer;
+}
+.mood button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.mood a {
+  color: var(--mood-main);
+}
+.mood :focus-visible {
+  outline: 2px solid var(--mood-main);
+  outline-offset: 2px;
+}
+.mood-icon {
+  width: 1.1em;
+  height: 1.1em;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+.mood-muted {
+  color: var(--mood-soft);
+  font-size: 0.8rem;
+}
+.mood-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* ---- The graph --------------------------------------------------------------- */
+
+.mood .react-flow {
+  --xy-background-color: var(--mood-bg);
+  --xy-background-pattern-dots-color: var(--mood-border);
+  --xy-edge-stroke: var(--mood-line);
+  --xy-edge-stroke-width: 1.5;
+  --xy-attribution-background-color: transparent;
+}
+.mood .react-flow__node {
+  cursor: pointer;
+}
+.mood .react-flow__node:focus-visible {
+  outline: none;
+}
+.mood .react-flow__node:focus-visible .mood-card {
+  outline: 2px solid var(--mood-main);
+  outline-offset: 2px;
+}
+.mood .react-flow__handle {
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  opacity: 0;
+}
+.mood .react-flow__edge.is-branch .react-flow__edge-path {
+  stroke: var(--mood-main);
+  stroke-width: 2.5;
+}
+.mood .react-flow__attribution a {
+  color: var(--mood-soft);
+}
+.mood-keys {
+  padding: 0.25rem 0.5rem;
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--mood-bg) 85%, transparent);
+  color: var(--mood-soft);
+  font-size: 0.75rem;
+  pointer-events: none;
+}
+.mood kbd {
+  padding: 0 0.3em;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.25rem;
+  background: var(--mood-raised);
+  font: 0.9em var(--mood-mono);
+}
+/* Without a keyboard, the keys say nothing. */
+@media (hover: none), (width < 48rem) {
+  .mood-keys {
+    display: none;
+  }
+}
+
+/* ---- The cards ---------------------------------------------------------------- */
+
+.mood-card {
+  --mood-edge: color-mix(in srgb, var(--mood-accent) 45%, var(--mood-border));
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  width: 15rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mood-edge);
+  border-left: 4px solid var(--mood-accent);
+  border-radius: 0.5rem;
+  background: var(--mood-raised);
+  box-shadow: var(--mood-shadow);
+}
+.mood-card:hover {
+  box-shadow: 0 3px 8px rgb(0 0 0 / 16%);
+}
+.mood-card.is-branch {
+  border-color: var(--mood-accent);
+}
+.mood-card.is-active {
+  width: 22rem;
+  border-color: var(--mood-accent);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--mood-accent) 35%, transparent),
+    0 4px 10px rgb(0 0 0 / 14%);
+  cursor: default;
+}
+.mood-card--folder {
+  border-left-width: 6px;
+}
+.mood-card--folder .mood-card__title {
+  font-size: 1rem;
+}
+.mood-card--slip:not(.is-active) {
+  width: 13rem;
+}
+.mood-card--sheet {
+  border-radius: 0.2rem;
+}
+.mood-card--part {
+  border-style: dashed;
+  border-left-style: solid;
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, var(--mood-accent) 5%, var(--mood-raised));
+}
+.mood-card--bubble {
+  width: 18rem;
+  border-left-width: 1px;
+  border-radius: 1rem;
+}
+.mood-card--bubble.is-active {
+  width: 24rem;
+}
+.mood-card--group {
+  width: 11rem;
+  border: 1px dashed var(--mood-line);
+  background: var(--mood-bg);
+  box-shadow: none;
+}
+.mood-card--group.is-active {
+  width: 18rem;
+  border-color: var(--mood-line);
+}
+.mood-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--mood-soft);
+  font-size: 0.75rem;
+}
+.mood-card__kind {
+  flex: 1;
+  overflow: hidden;
+  color: color-mix(in srgb, var(--mood-accent) 65%, var(--mood-ink));
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mood-card__visibility {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.mood-card__title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.mood-card.is-active .mood-card__title {
+  -webkit-line-clamp: unset;
+}
+.mood-card__contents {
+  color: var(--mood-soft);
+  font-size: 0.75rem;
+}
+.mood-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  cursor: auto;
+  user-select: text;
+}
+.mood-card__description,
+.mood-card.is-active .mood-card__message {
+  max-height: 14rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.mood-card:not(.is-active) .mood-card__message {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.mood-card.is-active .mood-card__message {
+  max-height: 24rem;
+  cursor: auto;
+  user-select: text;
+}
+.mood-card__task {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--mood-soft);
+  font-size: 0.8rem;
+}
+/* Children that are not shown: how many. */
+.mood-card__more {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 1.6rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--mood-accent);
+  border-radius: 1rem;
+  background: var(--mood-raised);
+  font-size: 0.75rem;
+  font-weight: 600;
+  transform: translate(50%, -50%);
+}
+
+/* ---- The field of the active card --------------------------------------------- */
+
+.mood-field {
+  position: relative;
+}
+.mood-field__box {
+  display: flex;
+  align-items: flex-end;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.5rem;
+  background: var(--mood-bg);
+}
+.mood-field__box:focus-within {
+  border-color: var(--mood-main);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mood-main) 25%, transparent);
+}
+.mood .mood-field textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 10rem;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  outline: none;
+  background: none;
+  resize: none;
+}
+.mood textarea::placeholder,
+.mood input::placeholder {
+  color: var(--mood-soft);
+  opacity: 1;
+}
+.mood-field button {
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  background: none;
+}
+.mood-field__hint {
+  color: var(--mood-soft);
+  font-size: 0.75rem;
+}
+.mood-field__list {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  left: 0;
+  z-index: 10;
+  max-height: 16rem;
+  padding: 0.2rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.5rem;
+  background: var(--mood-raised);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 18%);
+  font-size: 0.8rem;
+  list-style: none;
+}
+.mood-field__list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.6rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+.mood-field__list li:hover,
+.mood-field__list li[aria-selected="true"] {
+  background: color-mix(in srgb, var(--mood-main) 14%, transparent);
+}
+.mood-field__list span {
+  color: var(--mood-soft);
+}
+
+/* ---- Markdown ------------------------------------------------------------------ */
+
+.mood-text {
+  overflow-wrap: anywhere;
+}
+.mood-text > * + * {
+  margin-top: 0.6em;
+}
+.mood-text ul,
+.mood-text ol {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.mood-text :is(h1, h2, h3, h4) {
+  margin: 1em 0 0;
+  font-size: 1.05em;
+}
+.mood-text > :first-child {
+  margin-top: 0;
+}
+.mood-text pre {
+  padding: 0.6em;
+  overflow: auto;
+  border-radius: 0.4rem;
+  background: var(--mood-bg);
+}
+.mood-text code {
+  font: 0.9em var(--mood-mono);
+}
+.mood-text blockquote {
+  margin: 0;
+  padding-left: 0.8em;
+  border-left: 3px solid var(--mood-border);
+}
+.mood-text img {
+  max-width: 100%;
+}
+.mood-text table {
+  display: block;
+  overflow: auto;
+  border-collapse: collapse;
+}
+.mood-text :is(th, td) {
+  padding: 0.25em 0.6em;
+  border: 1px solid var(--mood-border);
+}
+
+/* ---- Buttons, notices and windows ----------------------------------------------- */
+
+.mood-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+.mood-buttons button,
+.mood-card__task button,
+.mood select,
+.mood-form__nodes button {
+  padding: 0.3rem 0.6rem;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.4rem;
+  background: var(--mood-raised);
+}
+.mood .mood-button--main {
+  border-color: var(--mood-main);
+  background: var(--mood-main);
+  color: var(--mood-on-main);
+}
+.mood .mood-button--danger {
+  border-color: var(--mood-danger);
+  color: var(--mood-danger);
+}
+.mood-notice {
+  position: absolute;
+  bottom: 1rem;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  max-width: min(36rem, calc(100% - 2rem));
+  max-height: 40%;
+  padding: 0.6rem 0.9rem;
+  overflow: auto;
+  border: 1px solid var(--mood-line);
+  border-radius: 0.5rem;
+  background: var(--mood-raised);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 18%);
+  transform: translateX(-50%);
+  white-space: pre-line;
+}
+.mood-notice.is-error {
+  border-color: var(--mood-danger);
+}
+.mood-notice button,
+.mood-window > header button {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.mood-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  background: var(--mood-bg);
+}
+.mood-window {
+  width: min(46rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 4rem);
+  padding: 1.25rem;
+  overflow: auto;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.75rem;
+  background: var(--mood-raised);
+  color: var(--mood-ink);
+}
+.mood .mood-window:focus-visible {
+  outline: none;
+}
+.mood-window::backdrop {
+  background: rgb(0 0 0 / 40%);
+}
+.mood-window > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+.mood-window h2 {
+  font-size: 1.3rem;
+  line-height: 1.25;
+}
+.mood-window h3 {
+  margin-bottom: 0.3rem;
+  font-size: 0.95rem;
+}
+.mood-page,
+.mood-menu,
+.mood-form,
+.mood-form__row {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.mood-page ul,
+.mood-menu details ul {
+  padding-left: 1.2rem;
+}
+.mood-page__problems {
+  color: var(--mood-danger);
+}
+.mood-page dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+}
+.mood-page dt {
+  color: var(--mood-soft);
+}
+.mood-page dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.mood-page footer span {
+  margin-right: auto;
+}
+.mood-form__row {
+  gap: 0.25rem;
+}
+.mood-form label {
+  font-weight: 600;
+}
+.mood-form [role="alert"] {
+  color: var(--mood-danger);
+}
+.mood
+  :is(.mood-form, .mood-menu)
+  :is(input[type="text"], input[type="number"], input[type="search"], textarea) {
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--mood-line);
+  border-radius: 0.4rem;
+  background: var(--mood-bg);
+}
+.mood select {
+  max-width: 100%;
+}
+.mood-form__nodes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.mood-menu .mood-buttons {
+  justify-content: flex-start;
+}
+.mood-menu fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--mood-border);
+  border-radius: 0.5rem;
+}
+.mood-found {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.6rem 0 0;
+  list-style: none;
+}
+.mood-found li {
+  display: flex;
+  flex-direction: column;
+}

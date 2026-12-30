@@ -10,6 +10,7 @@ export {
   type Placement,
   type Role,
   type Scope,
+  type Shape,
   type Style,
   type Visibility,
 } from "./node.ts";
@@ -17,8 +18,16 @@ export { Book, Library, Recording, Reference, Section } from "./library.ts";
 export type { OutlineOptions, OutlineProgress } from "./outline.ts";
 export { idOf, type NodeReference } from "./references.ts";
 export { Repository, type RepositoryOptions } from "./repository.ts";
+export {
+  commandsOf,
+  type Command,
+  type CommandCall,
+  type CommandResult,
+  type Commands,
+  type Found,
+} from "./commands.ts";
 export { hasErrors, type Problem, type ProblemCode } from "./validate.ts";
-export type { AiCall, AiProvider, AiRequest, Embedder, Transcriber } from "./ai.ts";
+export type { AiCall, AiProvider, AiRequest, Embedder, Transcriber, WritingOptions } from "./ai.ts";
 export type { CompareOptions, Finding } from "./search/compare.ts";
 export type { EmbedOptions } from "./search/embeddings.ts";
 export type { SearchKind, SearchOptions, SearchResult } from "./search/search.ts";
