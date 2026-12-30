@@ -1,148 +1,613 @@
-# MooD : Markdown oriented-object Design
+# MooD: Markdown Object-Oriented Design
 
-Ce projet a pour but de proposer une avancée vers le web3 en apportant de la structure et de la modularité, dans l'ère d'un web basé sur l'IA et la sémantique. Un élément essentiel de ce projet est l'autonomie de l'utilisateur, depuis la gouvernance de ses données (local-first) jusqu'à sa capacité à choisir et utiliser ses propres modèle d'intelligence artificielle.
+MooD is a step towards web3: it brings structure and modularity to a web shaped by AI and semantics. By web3 we mean a decentralized and semantic web, where people keep their own data as typed, linked nodes. No blockchain is involved.
 
-## Arborescence et graphe
+People stay in control, from the governance of their data (local-first) to the choice of the AI models they use.
 
-Le but est de créer un système de représentation des connaissances où ce qui est le plus haut dans l'arbre représente ce qu'il y a de plus global (sémantiquement) et ce qui est au bas de l'arbre ce qui représente les informations les plus détaillées. Tout noeud parent est une description des noeuds enfants. Ainsi la lecture est rendue intuitive pour l'humain, qui se retrouve face à une hiérarchie d'information où il peut plonger dedans pour en comprendre des détails de plus en plus précis. Il s'agit de la même performance pour l'IA qui arrivera aussi à retrouver l'information qu'elle recherche, par recherche dichotomique dans cet arbre.
+The idea fits in one sentence: **a Markdown file is an object**. It has a class, attributes, methods and links to other objects, and it stays readable and editable in any text editor.
 
-Il s'agit non seulement d'un arbre, mais aussi d'un graphe. Au-delà de cette forme hiérarchique imposée, il est possible de relier des noeuds entre eux d'un bout à l'autre de l'arbre. 
+```markdown
+---
+id: 01M6DP0H707WPFZNQATGBZG5SB
+type: knowledge
+title: Lilith
+visibility: public
+tags: [mythology]
+---
 
-Ainsi, nous pouvons parler d'arborescence explicite et de graphe implicite.
-
-### Tout est une discussion
-
-Chaque noeud possède un input où y laisser un prompt ou demander un action (à chaque fois que l'utilisateur isncrit un '/', cela le ramène à toutes les méthodes/actions du noeud courant ; nous expliquons ce que sont les méthodes par la suite).
-
-## Technologie
-
-### Object-oriented Markdown
-
-- Usage du markdown et extension de ce format vers la programmation orientée objet : "object-oriented markdown" (oom ; WebOOM ; MooD (Markdown oriented-object Design ; 2 'o' entre les lettre md) ... ?)
-- l'équivalent de la classe Object
-    - ce serait l'objet le plus simple décrivant toutes les méthodes à disposition pour n'importe quel noeud de l'arbre (class Node ?) :
-        - ces méthodes pourraient être programmatique ou une requête à une IA
-        - liste des méthoses de l'objet Node :
-            - /infer_category
-            - /move
-            - /find_title
-            - /describe
-            - /find_sources
-            - /find_contradictions
-            - ...
-
-### Git
-
-Tout la hiérarchie décrite devient une hiérarchie de fichiers markdown décrite au sein d'un répertoire git. Ainsi, le versionning est proposé à travers toutes les modifications apportées. Nous décrivons plus tard, à quoi doit ressembler cette hiérarchie en comparaison d'un arbre que nous pourrions décrire.
-
-## Exemples
-
-### Noeud Node
-
-``` {mermaid}
-classDiagram
-    class Node{
-        String title
-        String content
-        float[] embedding
-        Style style
-        Node[] relative_nodes
-        date created_at
-        date modified_at
-
-        infer_category()
-        move()
-        infer_title()
-        infer_description()
-        find_references()
-        find_contradictions()
-    }
+**Lilith** is a female demon of Jewish tradition, inspired by a deity of Mesopotamian origin.
 ```
 
-### Noeud Reference
+Note-taking tools already cover part of this: Obsidian has YAML properties and links, and Dendron has a hierarchy of notes with schemas. MooD combines three things on top: inheritance between classes, methods attached to nodes, and nodes imported from one repository into another.
 
-``` {mermaid}
+**Status:** this document is the specification of MooD, and its first part is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository. Search, the interface and imports are not implemented yet (see the [roadmap](#roadmap)), and the package is not on npm yet.
+
+MooD will become the library that [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on. Eugenia already applies many of these ideas in its own code, and it is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
+
+## Core classes: Node, Discussion and Message
+
+Everything in MooD is a `Node`, and every node can be discussed. These three classes are therefore built in, and every other class starts from them.
+
+```mermaid
 classDiagram
+    class Node{
+        String id
+        String type
+        String title
+        String content
+        String description
+        String[] tags
+        Visibility visibility
+        Node[] relative_nodes
+        float[] embedding
+        date created_at
+        date modified_at
+        Style style$
+
+        move(parent)
+        discuss(message)
+        search(query, scope)
+        infer_title()
+        infer_category(scope)
+        infer_description()
+        find_references(scope)
+        find_contradictions(scope)
+    }
+
+    class Message{
+        Role author
+        Node[] based_on
+    }
+
+    Node <|-- Discussion
+    Node <|-- Message
+    Discussion --> Node : about
+    Discussion *-- Message
+    Message *-- Message : replies
+```
+
+### Node
+
+`Node` plays the role of the `Object` class: the simplest object, which all the others inherit from.
+
+- **`id`** never changes. The title and the folder can change without breaking references, which use the identifier.
+- **`style`** belongs to the class, not to each node (the `$` marks a class attribute). All the nodes of a class look alike, and content stays separate from presentation.
+- **`description`, `embedding`** and part of `relative_nodes` are **derived**: they can be computed again from the rest. Each one is stored with what tells whether it is up to date: the model that produced it, the date, and a fingerprint of the text it was made from.
+
+**Every node can be read as a `Node`.** A tool that does not know the class `Author` still shows its title and content, and keeps the attributes it does not understand.
+
+### Discussion and Message
+
+A discussion is about a node, and it is a **tree of messages**. Each message contains its replies, so a discussion can branch: two questions about the same answer, or two answers to the same question.
+
+```
+discussions/
+  lilith-and-the-black-moon/
+    index.md              the discussion: its title, and the node it is about
+    1/
+      index.md            "What is the link between Lilith and the Black Moon?"
+      1/
+        index.md          an answer
+        1/
+          index.md        a reply to this answer
+      2/
+        index.md          another answer to the same question: a second branch
+```
+
+The folder of a message is only a number, because each reply adds a level and some systems limit the length of paths (260 characters by default on Windows). The date and the author are in the frontmatter.
+
+A message is a node like any other: it can be linked to, described or discussed. Its author is either the user or the AI. An answer from the AI lists the nodes it relies on in `based_on`.
+
+## Tree and graph
+
+### The tree: from global to detailed
+
+The top of the tree holds the most global information, and the bottom holds the most detailed. Readers start from an overview and go down for more and more precise details.
+
+A parent often describes its children, but **this depends on the class of the node**. In Eugenia:
+
+- a `Category` sums up what it contains, so its description is derived from its children;
+- a `Knowledge` item does not sum up the flashcards that test it, so its description comes from its own content.
+
+The same goes for keeping descriptions up to date. When a child changes, the description of a `Category` may become wrong, so MooD keeps the fingerprint of each child at the time of writing. If one differs, the description is stale, and so are those of the categories above it. They are written again from the bottom of the tree up. A `Knowledge` item is not affected when its flashcards change.
+
+### The graph: three kinds of links
+
+Nodes can also be linked across the tree. The tree is explicit: it is what people see and browse. The graph is implicit: it follows from the content of the nodes.
+
+| Link | Where it is | Who creates it |
+|---|---|---|
+| Containment (parent, child) | the folders | the user |
+| Reference | an identifier in the frontmatter, or a relative Markdown link | the user, or the AI as a proposal |
+| Closeness in meaning | computed from the embeddings | the program |
+
+A node has one main parent, which gives its place in the tree. If it naturally belongs to several places, the others refer to it.
+
+### Search
+
+Search is hybrid. Users choose which kinds of search to run, alone or together:
+
+| Search | How it works | Works best for |
+|---|---|---|
+| By reading the tree | the AI reads the descriptions of a level, chooses the relevant branches and goes down | broad questions, and long documents that a small model cannot read whole |
+| By meaning | the query is compared with the embeddings of the nodes | ideas worded differently |
+| By keywords | the words of the query are looked up in the text | names and exact terms |
+
+They make up for each other's weaknesses. Reading the tree misses a whole branch when a description leaves out a topic, whereas the other two reach a node wherever it is.
+
+### What the AI may read
+
+**By default, the AI reads the current tree: the node a method is called on, and everything below it.** In a discussion, this is the tree of the node being discussed, plus the messages that lead to the current one.
+
+**The user can change this scope**, to a smaller branch, another one or the whole repository. For example, `infer_category(scope)` needs the tree of categories to choose from. The user is then responsible for what the AI reads there.
+
+## Classes
+
+### Two hierarchies
+
+| | Hierarchy of classes | Hierarchy of nodes |
+|---|---|---|
+| Relation | "is a" | "contains" |
+| Example | a book **is a** reference | a library **contains** a book |
+| In UML | `Reference <\|-- Book` | `Library *-- Book` |
+| Passes down | attributes, methods and rules | values, such as the visibility |
+| Visible in the folders | no | yes |
+
+A node inherits from both sides. Its class says that it **has** a visibility, and its parent in the tree gives the default **value**.
+
+### Writing a class
+
+A class is a TypeScript class. [Zod](https://zod.dev) describes its attributes, and TypeScript implements its methods. Inheritance, overriding and `super` are those of the language.
+
+```ts
+import { z } from "zod";
+import { Library, Node } from "@openeugenia/mood";
+
+export class Author extends Node {
+  static override type = "author";
+  static override children = [Library];
+
+  // Attributes, with Zod
+  static override schema = Node.schema.extend({
+    firstname: z.string(),
+    lastname: z.string(),
+    affiliation: z.string().optional(),
+  });
+  declare attributes: z.infer<typeof Author.schema>;
+
+  // Methods, in TypeScript
+  full_name() {
+    return `${this.attributes.firstname} ${this.attributes.lastname}`;
+  }
+
+  // Overrides the method of Node with a request to an AI
+  override infer_description() {
+    return this.ai({
+      prompt: `Introduce ${this.full_name()} in two sentences, from: ${this.content}`,
+      output: z.string().max(400),
+      fallback: () => this.full_name(),
+    });
+  }
+}
+```
+
+`children` lists the classes of the nodes it can contain, and their subclasses are accepted too. An attribute that refers to another node uses `idOf`, as in `references: z.array(idOf(Reference))`, so that validation can check that the node exists and has the right class.
+
+**Classes are installed as packages when the app is built, and are never loaded from a repository.** An app such as Eugenia opens anyone's repository and holds access tokens and AI keys, which code found in a repository could steal. People who write their own classes therefore deploy their own app.
+
+**When to create a subclass:** only when it adds an attribute, a method or a rule. Otherwise, an attribute such as `kind` is enough.
+
+**When a class changes**, its `version` goes up, and its `migrate()` method converts the existing nodes. They are converted when they are read, and their files are only rewritten when the user asks for it.
+
+### Methods
+
+A method is either a computation or a request to an AI:
+
+| | Run by | Examples |
+|---|---|---|
+| Computation | the program, always with the same result | `move`, finding backlinks, validation |
+| Request to an AI | a model chosen by the user | `infer_title`, `infer_category`, `infer_description`, `find_contradictions` |
+
+By convention, `infer_*` works out the value of an attribute, and `find_*` looks for other nodes.
+
+A request to an AI has a **prompt**, an **output format** that the program checks before using the answer, and a **fallback** for when no model is available.
+
+What a method may write depends on what it produces. A derived attribute can be saved directly, since it can be computed again. New content is only **proposed**: the user decides whether to add it.
+
+## Using the library
+
+The library opens a repository, checks it, changes it and writes the result.
+
+```ts
+import { Library, Reference, Repository } from "@openeugenia/mood";
+import { folder } from "@openeugenia/mood/fs";
+import { Author } from "./classes.ts";
+
+const repository = await Repository.open(folder("path/to/repository"), { classes: [Author] });
+
+// Attributes, places in the tree, identifiers, links, and the rules of each class
+for (const problem of repository.validate()) console.log(problem.path, problem.message);
+
+for (const author of repository.find(Author)) author.update({ affiliation: "Another university" });
+
+for (const library of repository.find(Library)) {
+  const article = library.add(Reference, { title: "The Black Moon", kind: "article" });
+  article.discuss("Which sources does this article rely on?");
+}
+
+console.log(repository.changes); // What save() is about to write
+await repository.save();
+```
+
+- **Changes stay in memory until `save()`**, which only writes the files that differ. It keeps the order of the keys, the comments, and the keys that the class does not know. Nothing is written if one of these files was changed by another program in the meantime.
+- **`save()` writes files, and does not commit them.** The user or the app decides when to commit.
+- **The main package does not depend on Node.js**, so it also works in a browser. `folder()` reads a folder on disk; another kind of storage only has to implement the `FileStore` interface.
+- **The app provides the AI model**, as the `ai` option of `Repository.open`. Without a model, the fallbacks answer. If a model fails or breaks the output format, the method throws an error instead of using the fallback.
+- **Attributes and methods of nodes are in snake_case**, like the keys of the frontmatter and the `/` commands. The rest of the library is in camelCase.
+
+The [`examples/`](examples) folder contains the classes and a small repository for two of the examples below: the author, and Eugenia.
+
+To work on the library:
+
+```sh
+pnpm install
+pnpm test
+pnpm typecheck
+pnpm build
+```
+
+## Files and git
+
+The hierarchy of nodes is a hierarchy of Markdown files in a git repository, which keeps the history of every change. The local repository is the reference, and a forge such as GitHub is only a way to synchronize and publish it.
+
+A class diagram translates into files with fixed rules:
+
+| In the model | In the repository |
+|---|---|
+| Node | a folder containing an `index.md` |
+| Class of the node | the `type` key of the frontmatter |
+| Short attribute | a key of the frontmatter |
+| `content` | the body of the Markdown file |
+| Heavy or derived attribute | a file or folder whose name starts with `_`, such as `_embedding.json` |
+| Composition `*--` | a subfolder |
+| Association `-->` | the identifier of the target in the frontmatter, or a relative link in the body |
+| Inheritance `<\|--` | nothing: it is in the code of the class |
+
+- **A node is contained in a single parent**, since a folder has a single location. When several nodes share an object, one contains it and the others refer to it.
+- **Names starting with `_` are reserved.** They hold an attribute of the node, or a fully derived subtree. A folder without an `index.md` only groups nodes and is not one itself.
+- **Moving or renaming a node** rewrites the relative links that point to it, in the same commit. References by identifier do not change.
+
+### Visibility
+
+A node is private by default. Since git cannot make part of a repository private, there are two repositories: a private one that holds everything, and a public one generated from the public nodes.
+
+**A derived attribute takes the most restrictive visibility of the nodes it comes from.** The description of a public category that has private children is therefore private. A public description is written separately, from the public children only.
+
+## Modularity
+
+A repository that describes an author can be used by another one that describes a conference. The nodes are **copied**, with a link to their source, so they stay readable offline and even if the original repository disappears.
+
+```yaml
+---
+id: 01JD3R4V7Q8M2N5X6Y9Z0A1B2C
+type: author
+title: Jane Doe
+imported_from:
+  repo: https://github.com/jane-doe/site
+  path: index.md
+  commit: 8f3c2d1
+  sha: a2d07f6        # fingerprint of the source file when it was copied
+---
+```
+
+**An import brings nodes, and the user's own classes give them their schema and methods.** These are usually the same classes as in the source repository: both sides install the same package, which is what makes nodes reusable from one repository to another.
+
+If the user's class is different, the copy is checked against that class, and any mismatch is reported. If the user has no such class, the copy is read as a `Node`.
+
+Each time the repository is validated or published, the fingerprints are compared:
+
+| Source | Local copy | Action |
+|---|---|---|
+| unchanged | changed or not | none |
+| changed | unchanged | offer the update to the user |
+| changed | changed | show both versions and let the user choose |
+| not found | changed or not | keep the copy and report that the source is gone |
+
+This check is cheap if each repository publishes the list of its files with their fingerprints. Eugenia's public repositories already do, in `.notes/index.json`.
+
+## The interface
+
+MooD includes an interface, taken from Eugenia's: **a single graph from which everything is done**. It is drawn from the classes alone, so a new class gets its card, its children and its commands without any interface code.
+
+### What is on the screen
+
+The graph shows the surroundings of one node, the **active card**: the branch that leads to it, its siblings and its children.
+
+```
+                                                      ┌──────────────────┐
+                                                   ┌──│ References (2)   │  folded group
+                              ┌─────────────────┐  │  └──────────────────┘
+                              │ Philosophy      │  │  ┌──────────────────┐
+                              └─────────────────┘  ├──│ Astronomy        │
+┌───────────┐                 ┌─────────────────┐  │  └──────────────────┘
+│ My wiki   │─────────────────│ SCIENCE         │──┤
+└───────────┘                 │ description     │  │  ┌──────────────────┐
+                              │ > write, or /   │  ├──│ Physics          │
+                              └─────────────────┘  │  └──────────────────┘
+                              ┌─────────────────┐  │  ┌──────────────────┐
+                              │ Technology      │  └──│ Discussions (4)  │  folded group
+                              └─────────────────┘     └──────────────────┘
+
+  branch from the root        active card, siblings   children
+```
+
+- **The tree reads from left to right.** The branch of the active card lies on one straight line, with its siblings above and below.
+- **The active card is centered, at its real size.** The others move around it in a short animation, and show how many children they hide.
+- **References and discussions are folded** into two groups, above and below the children. Each shows its number of nodes, and unfolds when it becomes active.
+- **The layout is computed.** Users never have to arrange the cards themselves.
+- **Each class has its own color and card shape**, from its `style`. Discussions stay grey, so that the content stands out.
+
+A card shows only what matters: the title, the description, what the node contains, its visibility, and a field to write in. The rest is on the page of the node, which opens in a window over the graph.
+
+### Moving around
+
+The keyboard is enough to go anywhere, and a click on a card does the same.
+
+| Key | Action |
+|---|---|
+| <kbd>←</kbd> | go to the parent |
+| <kbd>→</kbd> | go to the children (the last one visited, or else the first) |
+| <kbd>↑</kbd> <kbd>↓</kbd> | go to the previous or next sibling |
+| <kbd>R</kbd> | unfold the references |
+| <kbd>D</kbd> | unfold the discussions |
+| <kbd>Enter</kbd> | write in the active card |
+| <kbd>/</kbd> | list its commands |
+| <kbd>Space</kbd> | open its page |
+| <kbd>M</kbd> | open the menu: search, settings and everything else |
+| <kbd>Esc</kbd> | go back to the graph |
+
+The active card is part of the address of the page, so any view can be shared or bookmarked.
+
+### Everything is a discussion
+
+Every card has a field to leave a prompt or ask for an action.
+
+- **Typing `/`** lists the methods of the node.
+- **Typing a message** does what is most natural for the class. In Eugenia, it starts a discussion on a category, answers the question of a flashcard, or replies to a message.
+
+The answer of the AI appears in a new card under the message as it is being written. The discussion grows in the same tree as the rest, and is browsed with the same keys.
+
+## Examples
+
+### Library and references
+
+A `Library` contains `Reference` nodes. Both are shared classes: the author, the conference and Eugenia all use them.
+
+```mermaid
+classDiagram
+    Node <|-- Library
     Node <|-- Reference
-    class Reference <<Abstract>> {
-        build_transcription()
+    Node <|-- Section
+    Library *-- Reference
+    Reference *-- Section
+    Section *-- Section
+
+    class Reference {
+        ReferenceKind kind
+        String[] authors
+        String published_at
+        String url
+        File file
         make_tree_index()
     }
 
-    Reference <|-- Article
     Reference <|-- Book
-    Reference <|-- Website
-    Reference <|-- Video
-    Reference <|-- Audio
-    Reference <|-- OtherSource
+    class Book {
+        String isbn
+    }
+
+    Reference <|-- Recording
+    class Recording {
+        build_transcription()
+    }
 ```
 
-### Noeud Auteur
+- `Book` and `Recording` are subclasses because they add something: an ISBN, and a transcription for audio and video. Articles and websites add nothing, so they are references of a different `kind`.
+- `make_tree_index()` turns the content of a reference into a tree of sections, from a global summary to the details. The result goes into its `_index/` folder.
 
-#### Description de la hiérarchie objet
+### Author
 
-``` {mermaid}
+```mermaid
 classDiagram
     Node <|-- Author
-    Node <|-- Bibliography
-    Bibliography *-- Reference
 
     class Author{
         String firstname
         String lastname
         String affiliation
+        full_name()
     }
 
-    Author --> Bibliography
+    Author *-- Library
+    Library *-- Reference
 ```
 
-#### Projection dans les fichiers Markdown du répertoire git
+In the git repository:
 
-- index.md (markdown de l'auteur avec, dans son yaml et son contenu markdown, tous les attributs décrits précédemment)
-    - _attributs (pour les attributs un peu lourd, on peut les localiser ici)
-        - embedding.json
-    - bibliography
-        - index.md (description de la bibliographie)
-        - _attributs (pour les attributs un peu lourd, on peut les localiser ici)
-            - embedding.json
-        - ref1
-            - index.md (description de la première référence, de son typage, de ses attributs...)
-            - _attributs (pour les attributs un peu lourd, on peut les localiser ici)
-                - embedding.json
-        - ref2
-        - refX
-    
+```
+index.md                     the author: attributes (frontmatter) and introduction (body)
+_embedding.json              a derived attribute, too heavy for the frontmatter
+library/
+  index.md                   the library: the description of the whole
+  _embedding.json
+  article-on-lilith/
+    index.md                 a reference (type: reference, kind: article)
+    _embedding.json
+    _index/                  the result of make_tree_index()
+      index.md               the summary of the article
+      origins/index.md       a section
+  discourse-on-the-method/
+    index.md                 another reference (type: book)
+```
 
-### Conférence
+### Conference
 
-Ici, nous allons utiliser un principe de modularité, qui nous permettra de rassembler différents sous-noeuds pour un ensemble :
+A conference brings together nodes from several places. It reuses `Author`, `Library` and `Reference`, and the authors can be imported from their own repositories.
 
-``` {mermaid}
+```mermaid
 classDiagram
-
-    Conference *-- Cycle
-    Cycle  *-- Presentation
-    Presentation --> Video
-    Cycle *-- Discussion
-    Discussion --> Audio
+    Conference *-- Author
     Conference *-- Participant
+    Conference *-- Cycle
     Conference *-- Proceeding
-    Proceeding *-- Cycle
-    Proceeding --> Book
+    Conference *-- Library
+    Cycle *-- Presentation
+    Cycle *-- Debate
+    Library *-- Reference
+
     Participant --> Author
-    Author *-- Bibliography
-    Bibliography *-- Reference
-    Reference <|-- Article
+    Presentation --> Participant
+    Presentation --> Recording
+    Debate --> Participant
+    Debate --> Recording
+    Cycle --> Reference
+    Proceeding --> Cycle
+    Proceeding --> Book
+
     Reference <|-- Book
-    Reference <|-- Website
-    Reference <|-- Video
-    Reference <|-- Audio
-    Reference <|-- OtherSource
-    Cycle *-- Article
-    Discussion *-- Participant
-    Presentation *-- Participant
+    Reference <|-- Recording
 ```
 
-## Modularité
+- A participant can speak several times. The conference contains them once, and the presentations **refer** to them. The proceedings refer to the cycles in the same way.
+- The recordings, the articles and the book of proceedings are all in the library of the conference.
+- `Debate` is an exchange between participants during the conference. `Discussion` is the core class, and can be opened on any of these nodes.
 
-Un site/git implémentant un auteur peut être appelé par un autre implémentant une conférence et utilisant les informations de l'auteur. Une duplication des informations est faite, mais un lien source est donné pour ces données extérieurs. Aussi, à chaque compilation, il faut vérifier si les données ont changées : dans quel cas, il faut proposer à l'utilisateur de mettre à jour ces noeuds de données.
+```
+index.md                     the conference
+authors/
+  jane-doe/index.md          the copy imported from Jane Doe's repository
+participants/
+  jane-doe/index.md          author: 01JD3R4V7Q8M2N5X6Y9Z0A1B2C
+cycles/
+  opening/
+    index.md                 a cycle
+    keynote/index.md         a presentation (its participants and recording, by identifier)
+    round-table/index.md     a debate
+proceedings/index.md         the proceedings (the cycles and the book, by identifier)
+library/
+  index.md
+  keynote-video/index.md     type: recording
+  proceedings-2027/index.md  type: book
+```
+
+### Eugenia, a personal knowledge wiki
+
+[Eugenia](https://github.com/openEugenia/eugenia) helps people extract, structure and remember what they learn. They keep their data in their own git repositories, and are assisted by an AI of their choice: Mistral, Claude, an OpenAI-compatible server, or a local model with Ollama.
+
+With MooD, Eugenia only has to define four classes. The others come from the core and from the shared classes.
+
+```mermaid
+classDiagram
+    Node <|-- Category
+    Node <|-- Knowledge
+    Node <|-- Flashcard
+    Discussion <|-- Quiz
+
+    class Knowledge{
+        String statement
+    }
+    class Flashcard{
+        String question
+        String expected_answer
+        mastery()
+    }
+
+    Category *-- Category
+    Category *-- Knowledge
+    Knowledge *-- Flashcard
+    Library *-- Reference
+
+    Knowledge --> Reference : references
+    Reference --> Category : category
+    Quiz --> Flashcard : asks
+```
+
+`mastery()` is a score between 0 and 1 that decreases over time. It is never stored: it is computed again from the answers given in the quizzes.
+
+#### In the git repository
+
+```
+wiki/
+  index.md                                the root category
+  _summary.md                             its description, written by the AI
+  _summary.public.md                      its description, from the public nodes only
+  religion-and-beliefs/
+    index.md                              a category
+    lilith/
+      index.md                            a knowledge item
+      what-is-the-name-of-the-female/
+        index.md                          a flashcard
+library/
+  index.md                                the library
+  wikipedia-black-moon-lilith/
+    index.md                              a reference, filed in the category Astronomy
+    _index/
+      index.md                            the summary of the reference
+      the-name/index.md                   a section
+discussions/
+  lilith-and-the-black-moon/
+    index.md                              a discussion about the knowledge item Lilith
+    1/index.md                            its first message, which contains the replies
+```
+
+References and discussions appear in the graph next to the node they relate to, thanks to their identifiers: `category` for a reference, `about` for a discussion. Moving a category therefore changes neither its references nor its discussions.
+
+#### Methods for each class
+
+The same field behaves differently depending on the node, which is polymorphism at work. These commands exist in Eugenia today:
+
+| Class | A message | Its own commands |
+|---|---|---|
+| `Category` | starts a discussion | `/quiz`, `/category`, `/knowledge`, `/source`, `/import`, `/extract` |
+| `Knowledge` | starts a discussion | `/quiz`, `/flashcard` |
+| `Flashcard` | answers the question | `/reveal`, `/quiz` |
+| `Reference` | starts a discussion | `/quiz`, `/review`, `/extract` |
+| `Section` | starts a discussion | `/quiz`, `/review` |
+| `Discussion`, `Message` | replies | `/extract`, and `/again` on a message of the user |
+
+The first four also share `/ask`, `/note`, `/edit`, `/move` and `/delete`, which correspond to the methods of `Node`.
+
+#### From Eugenia today to MooD
+
+| | Eugenia today | With MooD |
+|---|---|---|
+| Classes | fixed types in the code of the app | TypeScript classes, with inheritance, installed as packages |
+| References | `type: source`, cited in `sources`, <kbd>S</kbd> key and `/source` command | `type: reference`, cited in `references`, <kbd>R</kbd> key and `/reference` command |
+| Messages | side by side in the folder of the discussion, linked by a `parent` field | each message contains its replies |
+| Quizzes and saved questions | a single file each | discussions like the others |
+| Search | the AI reads the tree and compares meanings; keywords are only in the search page | the user chooses among the three |
+| What the AI reads in a discussion | the whole wiki | the tree of the node by default, or the scope chosen by the user |
+| Import from another wiki | planned | built in |
+| Reference copy | on GitHub, with offline work | the local git repository |
+
+## Roadmap
+
+1. **Core library** (done): `Node`, `Discussion` and `Message`, with reading, writing and validating Markdown files.
+2. **Shared classes** (started): `Library`, `Reference` and their subclasses have their attributes. `Section`, `make_tree_index()` and `build_transcription()` remain to be written.
+3. **Search**: the three kinds of search, and a benchmark that compares them, alone and combined, on the quality of the answers and the number of tokens read.
+4. **Interface**: the graph, extracted from Eugenia as a component.
+5. **Eugenia on MooD**: Eugenia uses the library, and its existing wikis are migrated.
+6. **Imports** between repositories.
+7. **Landing page**, in the `page/` folder, published with GitHub Pages.
+
+Much of Eugenia moves into MooD, which makes Eugenia simpler and the shared parts reusable:
+
+| Part of Eugenia | Moves to MooD | Stays in Eugenia |
+|---|---|---|
+| `packages/core` | pages, tree, links, identifiers, validation, visibility, publication, embeddings, descriptions, discussions | mastery |
+| `packages/ai` | model providers, search, indexing and transcription of references | extraction of knowledge, flashcards, evaluation of answers |
+| `packages/web` | the graph, its cards and its navigation | quizzes, dashboard |
+
+## Perspectives
+
+- **Semantic web.** Vocabularies such as [schema.org](https://schema.org) already define people, articles and events. A class could declare its equivalent (`Author` and `Person`, for example), so that its nodes can be exported as JSON-LD.

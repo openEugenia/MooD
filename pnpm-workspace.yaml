@@ -1,0 +1,3 @@
+# MooD is its own workspace, even inside a checkout of Eugenia.
+packages:
+  - .

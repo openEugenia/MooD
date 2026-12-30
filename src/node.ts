@@ -1,0 +1,640 @@
+/**
+ * The core classes: a Markdown file is a `Node`, and every node can be discussed. `Discussion` and
+ * `Message` are in this file because `Node` creates them and they extend it.
+ *
+ * The attributes and methods of nodes are in snake_case, like the keys of the frontmatter and the
+ * `/` commands of the interface.
+ */
+import { z } from "zod";
+import { askAi, type AiCall } from "./ai.ts";
+import {
+  describedText,
+  descriptionStatus,
+  readDescription,
+  writeDescription,
+  type DescriptionStatus,
+} from "./description.ts";
+import { MoodError } from "./errors.ts";
+import { findReferences, idOf, type NodeReference } from "./references.ts";
+import type { Repository } from "./repository.ts";
+import { MarkdownDocument } from "./text/document.ts";
+import { internalLinks, type ResolvedLink } from "./text/links.ts";
+import { firstParagraph, truncate } from "./text/markdown.ts";
+import { basename } from "./text/paths.ts";
+import { humanize, slugify, uniqueName } from "./text/slug.ts";
+import { ulid } from "./text/ulid.ts";
+
+export type Visibility = "public" | "private";
+
+/** How the interface draws the nodes of a class. */
+export interface Style {
+  color?: string;
+  shape?: string;
+}
+
+/** Nodes that a method may read: a node and what it contains, or a whole repository. */
+export interface Scope {
+  tree(): Node[];
+}
+
+/** A class of nodes: `Node` or one of its subclasses. */
+export type NodeClass = typeof Node;
+
+/** Attributes that MooD writes itself. */
+export type ManagedAttribute = "id" | "type" | "type_version" | "created_at" | "modified_at";
+
+const MANAGED: ReadonlySet<string> = new Set<ManagedAttribute>([
+  "id",
+  "type",
+  "type_version",
+  "created_at",
+  "modified_at",
+]);
+
+/** What a class needs to be told to create one of its nodes. */
+export type NewAttributes<C extends NodeClass> = Omit<z.input<C["schema"]>, ManagedAttribute>;
+
+export interface Placement {
+  /** Folder that only groups nodes, under the parent: `participants`. */
+  folder?: string;
+}
+
+export interface AttributeIssue {
+  /** Attribute concerned: `["authors", 0]`. */
+  attribute: (string | number)[];
+  message: string;
+}
+
+const DESCRIPTION_LENGTH = 220;
+
+/** For the repository only: puts a node at a path. */
+export let place: (node: Node, repository: Repository | null, path: string) => void;
+/** For the repository only: replaces the text of a node whose links were rewritten. */
+export let rewriteBody: (node: Node, body: string) => void;
+/** For the repository only: the document of a node. */
+export let documentOf: (node: Node) => MarkdownDocument;
+
+export class Node {
+  /** Value of the `type` key of the frontmatter. */
+  static type = "node";
+  /** To increase when the class changes, with a `migrate()` for the existing nodes. */
+  static version = 1;
+  /** Attributes, in the frontmatter. */
+  static schema = z.object({
+    /** Never changes, whatever happens to the title and the folder. */
+    id: z.string().min(1),
+    type: z.string().optional(),
+    type_version: z.int().positive().optional(),
+    title: z.string().optional(),
+    tags: z.array(z.string()).optional(),
+    visibility: z.enum(["public", "private"]).optional(),
+    created_at: z.iso.datetime({ offset: true }).optional(),
+    modified_at: z.iso.datetime({ offset: true }).optional(),
+  });
+  /** Classes of the nodes it can contain (their subclasses are accepted too). */
+  static children: NodeClass[] = [Node];
+  /** What the description sums up: the content of the node, or the nodes it contains. */
+  static described_from: "content" | "children" = "content";
+  static style: Style = {};
+
+  static {
+    place = (node, repository, path) => {
+      node.#repository = repository;
+      node.#path = path;
+    };
+    rewriteBody = (node, body) => {
+      node.#document.body = body;
+      node.#links = undefined;
+    };
+    documentOf = (node) => node.#document;
+  }
+
+  /** Reads a node alone, outside any repository. */
+  static parse<C extends NodeClass>(this: C, markdown: string): InstanceType<C> {
+    return new this(MarkdownDocument.parse(markdown)) as InstanceType<C>;
+  }
+
+  /** True if a node of this class can contain a node of the class `child`. */
+  static accepts(child: NodeClass): boolean {
+    return this.children.some((c) => child === c || child.prototype instanceof c);
+  }
+
+  /** Name of the folder of a new node, among names already taken (in lowercase). */
+  static folder_name(title: string, taken: ReadonlySet<string>): string {
+    return uniqueName(slugify(title), taken);
+  }
+
+  /**
+   * Brings to the current version what a node written with version `from` of the class holds. A
+   * subclass that redefines it calls `super.migrate()` for the changes of its parent.
+   */
+  static migrate(
+    node: { attributes: Record<string, unknown>; content: string },
+    _from: number,
+  ): { attributes: Record<string, unknown>; content: string } {
+    return node;
+  }
+
+  /** The attributes, as the class describes them. As written if they are invalid (see `issues`). */
+  attributes: z.infer<typeof Node.schema>;
+  /** What the class does not accept in the attributes. */
+  issues: readonly AttributeIssue[] = [];
+  /** The node was written with an earlier version of its class, and migrated when it was read. */
+  readonly outdated: boolean = false;
+
+  #document: MarkdownDocument;
+  #repository: Repository | null = null;
+  #path = "";
+  #links: ResolvedLink[] | undefined;
+
+  constructor(document: MarkdownDocument) {
+    this.#document = document;
+    const { version } = this.class;
+    const from = this.written_version;
+    if (from < version) {
+      const next = this.class.migrate(
+        { attributes: structuredClone(document.data), content: document.content },
+        from,
+      );
+      const removed = Object.keys(document.data).filter((key) => !(key in next.attributes));
+      document.patch({
+        ...Object.fromEntries(removed.map((key) => [key, undefined])),
+        ...changedKeys(document.data, next.attributes),
+        type_version: version,
+      });
+      if (next.content !== document.content) document.content = next.content;
+      this.outdated = true;
+    }
+    this.attributes = this.#read();
+  }
+
+  #read(): z.infer<typeof Node.schema> {
+    const { data } = this.#document;
+    const parsed = this.class.schema.safeParse(data);
+    this.issues = parsed.success ? [] : attributeIssues(parsed.error);
+    return parsed.success ? parsed.data : (data as z.infer<typeof Node.schema>);
+  }
+
+  // -------------------------------------------------------------------------
+  // What the node is
+  // -------------------------------------------------------------------------
+
+  get class(): NodeClass {
+    return this.constructor as NodeClass;
+  }
+
+  get id(): string {
+    return typeof this.attributes.id === "string" ? this.attributes.id : "";
+  }
+
+  /** The `type` of its file: the one of its class, unless that class is not installed. */
+  get type(): string {
+    const { type } = this.#document.data;
+    return typeof type === "string" && type !== "" ? type : this.class.type;
+  }
+
+  /** Version of the class the node was last written with. */
+  get written_version(): number {
+    const version = this.#document.data.type_version;
+    return typeof version === "number" ? version : 1;
+  }
+
+  get title(): string {
+    const { title } = this.attributes;
+    if (typeof title === "string" && title.trim() !== "") return title;
+    return this.#path === "" ? "" : humanize(basename(this.#path));
+  }
+
+  /** The Markdown text, after the frontmatter. */
+  get content(): string {
+    return this.#document.content;
+  }
+
+  /** The whole frontmatter, including the keys that the class does not know. */
+  get frontmatter(): Readonly<Record<string, unknown>> {
+    return this.#document.data;
+  }
+
+  /** Problem that prevents the frontmatter from being read, if any. */
+  get unreadable(): string | undefined {
+    return this.#document.error;
+  }
+
+  get tags(): readonly string[] {
+    return Array.isArray(this.attributes.tags) ? this.attributes.tags : [];
+  }
+
+  /** Its own visibility, or else the one of its parent. Private by default. */
+  get visibility(): Visibility {
+    const { visibility } = this.attributes;
+    if (visibility === "public" || visibility === "private") return visibility;
+    return this.parent?.visibility ?? "private";
+  }
+
+  /** What the node is about, in a few sentences: written by `describe()`, or else its beginning. */
+  get description(): string {
+    const stored = this.#repository && readDescription(this.#repository, this);
+    return stored ? stored.text : truncate(firstParagraph(this.content), DESCRIPTION_LENGTH);
+  }
+
+  // -------------------------------------------------------------------------
+  // Where it is
+  // -------------------------------------------------------------------------
+
+  /** Repository of the node; `null` for a node read alone or removed. */
+  get repository(): Repository | null {
+    return this.#repository;
+  }
+
+  /** Folder of the node, relative to the repository (empty: its root). */
+  get path(): string {
+    return this.#path;
+  }
+
+  /** The node that contains it. */
+  get parent(): Node | null {
+    return this.#repository?.parentOf(this) ?? null;
+  }
+
+  /** The nodes it contains. Its discussions are apart. */
+  get children(): readonly Node[] {
+    return this.#repository?.childrenOf(this) ?? [];
+  }
+
+  /** The discussions about this node. */
+  get discussions(): Discussion[] {
+    return this.#repository?.discussions.filter((d) => d.attributes.about === this.id) ?? [];
+  }
+
+  /** The nodes that contain it, from the top of the tree. */
+  ancestors(): Node[] {
+    const { parent } = this;
+    return parent ? [...parent.ancestors(), parent] : [];
+  }
+
+  /** The node and everything it contains, parents first. */
+  tree(): Node[] {
+    return [this, ...this.children.flatMap((child) => child.tree())];
+  }
+
+  /** What an AI reads by default when a method is called on this node. */
+  current_tree(): Node[] {
+    return this.tree();
+  }
+
+  /** The identifiers of other nodes in its attributes. */
+  references(): NodeReference[] {
+    return findReferences(this.class.schema, this.#document.data);
+  }
+
+  /** The relative links of its text. */
+  links(): readonly ResolvedLink[] {
+    this.#links ??= internalLinks(this.#document.body, this.#file);
+    return this.#links;
+  }
+
+  /** The nodes it refers to, in its attributes or its text. */
+  get relative_nodes(): Node[] {
+    const repository = this.#repository;
+    if (!repository) return [];
+    const nodes = new Set<Node | undefined>([
+      ...this.references().map((r) => repository.get(r.id)),
+      ...this.links().map((l) => repository.at(l.path)),
+    ]);
+    nodes.delete(undefined);
+    nodes.delete(this);
+    return [...nodes] as Node[];
+  }
+
+  /** The nodes that refer to it. */
+  backlinks(): Node[] {
+    return (this.#repository?.tree() ?? []).filter((n) => n.relative_nodes.includes(this));
+  }
+
+  get #file(): string {
+    return this.#path === "" ? "index.md" : `${this.#path}/index.md`;
+  }
+
+  // -------------------------------------------------------------------------
+  // Changes: kept in the repository until it is saved
+  // -------------------------------------------------------------------------
+
+  /**
+   * Changes attributes; `undefined` removes one. Refused if the class does not accept them. A file
+   * written by hand without an identifier gets one.
+   */
+  update(attributes: Partial<Omit<this["attributes"], ManagedAttribute>>): this {
+    const managed = Object.keys(attributes).filter((key) => MANAGED.has(key));
+    if (managed.length > 0) throw new MoodError(`MooD writes ${managed.join(", ")} itself.`);
+    return this.#patch(attributes);
+  }
+
+  #patch(changes: Record<string, unknown>): this {
+    // A file written by hand gets its identifier the first time MooD changes it.
+    const attributes = this.id === "" ? { id: ulid(), ...changes } : changes;
+    const parsed = this.class.schema.safeParse({ ...this.#document.data, ...attributes });
+    if (!parsed.success) {
+      // Problems that were already there do not prevent another attribute from being fixed.
+      const known = new Set(this.issues.map((i) => i.attribute.join(".")));
+      const broken = attributeIssues(parsed.error).filter(
+        (i) => String(i.attribute[0]) in attributes || !known.has(i.attribute.join(".")),
+      );
+      if (broken.length > 0) throw new MoodError(issuesMessage(this.class, broken));
+    }
+    this.#document.patch({ ...attributes, modified_at: this.#now() });
+    this.attributes = this.#read();
+    this.#repository?.record(this);
+    return this;
+  }
+
+  /** Replaces the text. */
+  write(content: string): this {
+    this.#document.content = content;
+    this.#links = undefined;
+    return this.#patch({});
+  }
+
+  /** Changes the title, and the folder with it. The links to the node follow. */
+  rename(title: string): this {
+    this.#patch({ title });
+    if (this.#path !== "") this.#repository?.rename(this);
+    return this;
+  }
+
+  /** Puts the node, and all it contains, in another one. The links to them follow. */
+  move(parent: Node, placement: Placement = {}): this {
+    this.#attached().move(this, parent, placement);
+    return this;
+  }
+
+  /**
+   * Deletes the node. The links to it become text; the attributes that refer to it are left as
+   * they are, and `validate()` reports them.
+   */
+  remove(options: { recursive?: boolean } = {}): void {
+    const contained = this.tree().length - 1;
+    if (contained > 0 && !options.recursive) {
+      throw new MoodError(
+        `“${this.title}” contains ${contained} node(s): pass { recursive: true } to delete them too.`,
+      );
+    }
+    this.#attached().remove(this);
+  }
+
+  /** Creates a node inside this one. */
+  add<C extends NodeClass>(
+    type: C,
+    attributes: NewAttributes<C>,
+    options: Placement & { content?: string } = {},
+  ): InstanceType<C> {
+    return this.#attached().create(type, attributes, { ...options, parent: this });
+  }
+
+  /** Starts a discussion about this node, and returns its first message. */
+  discuss(message: string, options: { title?: string; author?: Role } = {}): Message {
+    const repository = this.#attached();
+    if (this.id === "") throw new MoodError("A node needs an identifier to be discussed.");
+    const title = options.title ?? truncate(firstParagraph(message) || message, 60);
+    const discussion = repository.create(
+      Discussion,
+      { title, about: this.id },
+      { folder: repository.discussionsFolder },
+    );
+    return discussion.add(Message, { author: options.author ?? "user" }, { content: message });
+  }
+
+  /** The file, as it is written in the repository. */
+  toString(): string {
+    return this.#document.toString();
+  }
+
+  #attached(): Repository {
+    if (!this.#repository) throw new MoodError("This node is not in a repository.");
+    return this.#repository;
+  }
+
+  #now(): string {
+    return timestamp(this.#repository?.now() ?? new Date());
+  }
+
+  // -------------------------------------------------------------------------
+  // Rules
+  // -------------------------------------------------------------------------
+
+  /**
+   * Rules of the class that attributes cannot express: one sentence for each rule that this node
+   * breaks. A subclass adds its own to `super.rules()`.
+   */
+  rules(): string[] {
+    return [];
+  }
+
+  // -------------------------------------------------------------------------
+  // Requests to an AI
+  // -------------------------------------------------------------------------
+
+  /** Asks the model chosen by the user, or the fallback if there is none. */
+  ai<T extends z.ZodType>(call: AiCall<T>): Promise<z.output<T>> {
+    return askAi(this.#repository?.ai, call);
+  }
+
+  /** Proposes a title for the content. */
+  infer_title(): Promise<string> {
+    return this.ai({
+      prompt: `Give a title of at most ten words to this text, in the language of the text.\n\n<text>\n${this.content}\n</text>`,
+      output: z.string().trim().min(1).max(120),
+      fallback: () => truncate(firstParagraph(this.content), 80) || this.title,
+    });
+  }
+
+  /** Sums up the node: its content, or what it contains if its class says so. */
+  infer_description(): Promise<string> {
+    const children = this.class.described_from === "children" ? this.children : [];
+    const contained = children.map((c) => `- ${c.title}: ${c.description}`).join("\n");
+    return this.ai({
+      prompt: [
+        `Describe “${this.title}” in at most three sentences, in the language of the text. Only say what is written below.`,
+        `<text>\n${this.content}\n</text>`,
+        ...(contained ? [`<contains>\n${contained}\n</contains>`] : []),
+      ].join("\n\n"),
+      output: z.string().trim().min(1).max(1200),
+      fallback: () =>
+        truncate(firstParagraph(this.content), DESCRIPTION_LENGTH) ||
+        children.map((c) => c.title).join(", "),
+    });
+  }
+
+  /**
+   * Proposes the node of `scope` that should contain this one, or `null`. The scope is required:
+   * the place of a node is found outside the tree of that node.
+   */
+  async infer_category(scope: Scope): Promise<Node | null> {
+    const own = new Set(this.tree());
+    const candidates = scope
+      .tree()
+      .filter((n) => n.id !== "" && !own.has(n) && n.class.accepts(this.class));
+    const [first, ...others] = candidates.map((n) => n.id);
+    if (first === undefined) return null;
+    const list = candidates
+      .map((n) => {
+        const place = [...n.ancestors(), n].map((a) => a.title).join(" › ");
+        return `- ${n.id}: ${place}: ${n.description}`;
+      })
+      .join("\n");
+    const id = await this.ai({
+      prompt: [
+        "Choose the most precise place for this text, and answer with its identifier. Answer null if none is suitable.",
+        `<text>\n# ${this.title}\n\n${this.content}\n</text>`,
+        `<places>\n${list}\n</places>`,
+      ].join("\n\n"),
+      output: z.enum([first, ...others]).nullable(),
+      fallback: () => null,
+    });
+    return candidates.find((n) => n.id === id) ?? null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Derived description
+  // -------------------------------------------------------------------------
+
+  /**
+   * Writes the description of the node beside it, with what tells later whether it is up to date.
+   * Without a model, the description is returned but not kept.
+   */
+  async describe(): Promise<string> {
+    const repository = this.#attached();
+    const text = await this.infer_description();
+    if (repository.ai) await writeDescription(repository, this, text, repository.ai.model);
+    return text;
+  }
+
+  /** Whether the stored description is up to date. */
+  description_status(): Promise<DescriptionStatus> {
+    return descriptionStatus(this.#attached(), this);
+  }
+
+  /** Text that a description is made from: when it changes, the description is stale. */
+  described_text(): string {
+    return describedText(this);
+  }
+}
+
+export type Role = "user" | "ai";
+
+/** A reply in a discussion. It contains the messages that answer it: a discussion can branch. */
+export class Message extends Node {
+  static override type = "message";
+  static override children: NodeClass[] = [Message];
+  static override schema = Node.schema.extend({
+    author: z.enum(["user", "ai"]),
+    /** The nodes that an answer of the AI relies on. */
+    based_on: z.array(idOf(Node)).optional(),
+  });
+  declare attributes: z.infer<typeof Message.schema>;
+
+  /** A number: each reply adds a level, and some systems limit the length of paths. */
+  static override folder_name(_title: string, taken: ReadonlySet<string>): string {
+    const numbers = [...taken].filter((name) => /^\d+$/.test(name)).map(Number);
+    return String(Math.max(0, ...numbers) + 1);
+  }
+
+  /** Its title, or else its beginning. */
+  override get title(): string {
+    return this.attributes.title || truncate(firstParagraph(this.content), 60) || super.title;
+  }
+
+  get author(): Role {
+    return this.attributes.author;
+  }
+
+  get replies(): Message[] {
+    return this.children.filter((n) => n instanceof Message);
+  }
+
+  get discussion(): Discussion | undefined {
+    return this.ancestors().find((n) => n instanceof Discussion);
+  }
+
+  /** The messages that lead to this one, included. */
+  thread(): Message[] {
+    return [...this.ancestors(), this].filter((n) => n instanceof Message);
+  }
+
+  /** Adds an answer to this message. Several answers make as many branches. */
+  reply(message: string, options: { author?: Role; based_on?: readonly Node[] } = {}): Message {
+    const { author = "user", based_on = [] } = options;
+    return this.add(
+      Message,
+      { author, ...(based_on.length > 0 ? { based_on: based_on.map((n) => n.id) } : {}) },
+      { content: message },
+    );
+  }
+
+  /** The tree of the node being discussed, and the messages that lead to this one. */
+  override current_tree(): Node[] {
+    return [...(this.discussion?.about?.tree() ?? []), ...this.thread()];
+  }
+
+  override rules(): string[] {
+    return this.parent instanceof Message || this.parent instanceof Discussion
+      ? super.rules()
+      : [...super.rules(), "A message belongs to a discussion or to the message it answers."];
+  }
+}
+
+/** A tree of messages about a node. */
+export class Discussion extends Node {
+  static override type = "discussion";
+  static override children: NodeClass[] = [Message];
+  static override schema = Node.schema.extend({
+    about: idOf(Node),
+  });
+  declare attributes: z.infer<typeof Discussion.schema>;
+
+  /** The node being discussed. */
+  get about(): Node | undefined {
+    return this.repository?.get(this.attributes.about);
+  }
+
+  /** Private unless it says otherwise, even about a public node. */
+  override get visibility(): Visibility {
+    return this.attributes.visibility === "public" ? "public" : "private";
+  }
+
+  /** The messages that start it. Each one contains its replies. */
+  get messages(): Message[] {
+    return this.children.filter((n) => n instanceof Message);
+  }
+
+  override current_tree(): Node[] {
+    return this.about?.tree() ?? [];
+  }
+}
+
+/** ISO 8601, in UTC and to the second. */
+export function timestamp(date: Date): string {
+  return date.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+export function attributeIssues(error: z.ZodError): AttributeIssue[] {
+  return error.issues.map((issue) => ({
+    attribute: issue.path.map((key) => (typeof key === "number" ? key : String(key))),
+    message: issue.message,
+  }));
+}
+
+export function issuesMessage(type: NodeClass, issues: readonly AttributeIssue[]): string {
+  const list = issues.map((i) => `${i.attribute.join(".") || "attributes"}: ${i.message}`);
+  return `Invalid ${type.type}: ${list.join("; ")}`;
+}
+
+function changedKeys(
+  before: Readonly<Record<string, unknown>>,
+  after: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(after).filter(
+      ([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key]),
+    ),
+  );
+}
