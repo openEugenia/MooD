@@ -13,7 +13,7 @@ import {
 } from "./derived.ts";
 import { descriptionFile } from "./description.ts";
 import { AiError, MoodError } from "./errors.ts";
-import { Node, type NodeClass, type Style, type Visibility } from "./node.ts";
+import { Node, type NodeClass, type Role, type Style, type Visibility } from "./node.ts";
 import { outlineByAi, outlineOfHeadings, type Outline, type OutlineOptions } from "./outline.ts";
 import { firstParagraph, markdownToText, truncate } from "./text/markdown.ts";
 import { basename, DERIVED_FOLDER, dirname, isUnder, joinPath } from "./text/paths.ts";
@@ -83,6 +83,12 @@ export class Reference extends Node {
   override get description(): string {
     const summary = this.#own_description ? null : this.#index;
     return summary ? summary.text : super.description;
+  }
+
+  override get description_author(): Role | undefined {
+    if (this.#own_description) return super.description_author;
+    // An index made from the headings only repeats what the author of the text wrote.
+    return this.#index?.model ? "ai" : undefined;
   }
 
   override async description_status(audience: Visibility = "private"): Promise<DerivedStatus> {

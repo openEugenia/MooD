@@ -8,6 +8,7 @@ export {
   type ManagedAttribute,
   type NewAttributes,
   type NewNodeOptions,
+  type NewPlace,
   type NodeClass,
   type Origin,
   type Placement,

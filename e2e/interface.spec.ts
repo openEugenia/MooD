@@ -20,6 +20,17 @@ const toLilith = async (page: Page): Promise<void> => {
   await expect(card(page, /: Lilith/)).toBeFocused();
 };
 
+test("the words of an author are not said to be those of the AI", async ({ page }) => {
+  await page.goto("/?example=author");
+  await expect(card(page, /Jane Doe/)).toBeFocused();
+  await press(page, "ArrowRight", "ArrowRight");
+  await expect(active(page)).toContainText("Lilith");
+  await press(page, " ");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Her figure is older than the texts");
+  await expect(dialog).not.toContainText("Written by the AI");
+});
+
 test("everything can be reached with the keyboard", async ({ page }) => {
   await press(page, "ArrowRight");
   await expect(active(page)).toContainText("Religion and beliefs");

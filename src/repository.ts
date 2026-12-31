@@ -28,6 +28,7 @@ import {
   rewriteBody,
   type NewAttributes,
   type NewNodeOptions,
+  type NewPlace,
   type NodeClass,
   type Placement,
   type Scope,
@@ -56,6 +57,7 @@ import {
   isReservedName,
   isUnder,
   joinPath,
+  normalizePath,
   rebase,
 } from "./text/paths.ts";
 import { slugify } from "./text/slug.ts";
@@ -438,18 +440,38 @@ export class Repository implements Scope {
   create<C extends NodeClass>(
     type: C,
     attributes: NewAttributes<C>,
-    options: Placement & NewNodeOptions & { parent?: Node } = {},
+    options: NewPlace & NewNodeOptions = {},
   ): InstanceType<C> {
     type = this.#installed(type);
-    const parent = options.parent ?? null;
+    const { at } = options;
+    const parent = (at === undefined ? options.parent : this.#container(at)) ?? null;
     if (parent && !parent.class.accepts(type))
       throw new MoodError(`A node of type “${parent.type}” cannot contain a “${type.type}”.`);
+    if (at !== undefined) this.#checkFree(at, type, parent);
     if (options.id !== undefined && this.get(options.id))
       throw new MoodError(`The identifier “${options.id}” is already used.`);
     const node = type.make(attributes, { ...options, now: this.now() });
-    this.#place(node, this.#free(type, node.attributes.title ?? type.type, options));
+    this.#place(node, at ?? this.#free(type, node.attributes.title ?? type.type, options));
     this.record(node);
     return node;
+  }
+
+  /** A node can be put in a folder that has none, if it can contain those that are there. */
+  #checkFree(path: string, type: NodeClass, parent: Node | null): void {
+    if (
+      normalizePath(path) !== path ||
+      path.split("/").some(isReservedName) ||
+      this.#files.has(path)
+    )
+      throw new MoodError(`“${path}” cannot be the folder of a new node.`);
+    const there = this.#nodes.get(path);
+    if (there) throw new MoodError(`“${path || "/"}” is already the folder of “${there.title}”.`);
+    for (const node of this.#tree.all) {
+      if (this.parentOf(node) !== parent || !isUnder(path, node.path)) continue;
+      const isKnown = node.type === node.class.type && !(node instanceof Discussion);
+      if (isKnown && !type.accepts(node.class))
+        throw new MoodError(`A node of type “${type.type}” cannot contain a “${node.type}”.`);
+    }
   }
 
   /** Folder of a new node, apart from those that are `planned`. */

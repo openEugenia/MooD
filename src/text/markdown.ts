@@ -108,6 +108,10 @@ function walk(node: Nodes, visit: (node: Nodes) => void): void {
   if ("children" in node) for (const child of node.children) walk(child as Nodes, visit);
 }
 
+/** `[^1]`, a footnote of GitHub: the parser only knows CommonMark. */
+const isFootnote = (identifier: string): boolean => identifier.startsWith("^");
+const FOOTNOTE_MARK = /\[\^[^\]\s]+\](?:: *)?/g;
+
 /** Lists the links, images and definitions of a Markdown text, with their positions. */
 export function scanLinks(text: string): LinkScan {
   const links: MarkdownLink[] = [];
@@ -160,6 +164,20 @@ export function scanLinks(text: string): LinkScan {
       if (open < 0 || open >= end) return;
       const labelEnd = findLabelEnd(text, open + 1, end);
       if (labelEnd < 0 || text[labelEnd + 1] !== ":") return;
+      if (isFootnote(node.identifier)) {
+        // The parser takes a footnote of one word for the address of a link.
+        const from = labelEnd + 2;
+        const inside = scanLinks(text.slice(from, end));
+        for (const link of inside.links)
+          links.push({
+            ...link,
+            start: link.start + from,
+            end: link.end + from,
+            destStart: link.destStart + from,
+            destEnd: link.destEnd + from,
+          });
+        return;
+      }
       const dest = scanDestination(text, labelEnd + 2, end);
       if (!dest) return;
       links.push({
@@ -174,6 +192,7 @@ export function scanLinks(text: string): LinkScan {
         identifier: node.identifier,
       });
     } else if (node.type === "linkReference" || node.type === "imageReference") {
+      if (isFootnote(node.identifier)) return;
       const open = node.type === "imageReference" ? start + 1 : start;
       if (text[open] !== "[") return;
       const labelEnd = findLabelEnd(text, open + 1, end);
@@ -294,6 +313,18 @@ export function markdownToText(markdown: string): string {
   const visit = (node: Nodes): void => {
     switch (node.type) {
       case "text":
+        parts.push(node.value.replace(FOOTNOTE_MARK, ""));
+        return;
+      case "linkReference":
+        if (isFootnote(node.identifier)) return;
+        break;
+      case "definition":
+        if (isFootnote(node.identifier)) {
+          const { start, end } = node.position!;
+          const note = markdown.slice(start.offset, end.offset).replace(FOOTNOTE_MARK, "");
+          parts.push(markdownToText(note), "\n");
+        }
+        return;
       case "inlineCode":
         parts.push(node.value);
         return;

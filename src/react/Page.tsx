@@ -4,16 +4,17 @@ import type { DerivedStatus } from "../derived.ts";
 import { fieldsOf } from "../graph/fields.ts";
 import { kindOf } from "../graph/style.ts";
 import { originOf } from "../import.ts";
-import { MANAGED, type Node } from "../node.ts";
+import { MANAGED, type Node, type Role } from "../node.ts";
 import { joinPath } from "../text/paths.ts";
 import { formatDate } from "./CardView.tsx";
 import { useMood } from "./context.ts";
 import { NodeLink, Text } from "./Text.tsx";
 
-const STATUS: Partial<Record<DerivedStatus, string>> = {
-  stale: "The text has changed since this description was written.",
-  current: "Written by the AI, and up to date.",
-};
+/** What is said of a description. (Without an author, it is the beginning of the text below.) */
+function creditOf(status: DerivedStatus, author: Role): string | undefined {
+  if (status === "stale") return "The text has changed since this description was written.";
+  return author === "ai" ? "Written by the AI, and up to date." : undefined;
+}
 
 export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
   const { repository, revision, editable, change } = useMood();
@@ -31,6 +32,7 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
   const problems = repository.validate().filter((p) => p.path === file);
   const { created_at, modified_at } = node.attributes;
   const origin = originOf(node);
+  const author = node.description_author;
   const refersTo = node.relative_nodes;
   const referredBy = node.backlinks();
   return (
@@ -50,10 +52,10 @@ export function Page({ node, onEdit }: { node: Node; onEdit: () => void }) {
           ))}
         </ul>
       )}
-      {(status === "current" || status === "stale") && (
+      {(status === "current" || status === "stale") && author && (
         <section>
           <p>{node.description}</p>
-          <p className="mood-muted">{STATUS[status]}</p>
+          <p className="mood-muted">{creditOf(status, author)}</p>
         </section>
       )}
       <Attributes node={node} />

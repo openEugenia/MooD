@@ -111,6 +111,20 @@ export interface Placement {
   name?: string;
 }
 
+/** Where a new node goes: in a new folder, or in one that is already there. */
+export type NewPlace =
+  | (Placement & { parent?: Node; at?: undefined })
+  | {
+      /**
+       * Folder that has no node yet, and whose nodes are now in this one: `""` for the root of the
+       * repository, `authors` for a folder that only groups nodes.
+       */
+      at: string;
+      parent?: undefined;
+      folder?: undefined;
+      name?: undefined;
+    };
+
 export interface NewNodeOptions {
   /** Markdown text. */
   content?: string;
@@ -845,6 +859,16 @@ export class Node {
   /** Whether the stored description is up to date. */
   description_status(audience: Visibility = "private"): Promise<DerivedStatus> {
     return descriptionStatus(this.attached(), this, audience);
+  }
+
+  /**
+   * Who wrote the description: the user, or the AI. Nothing when it is only the beginning of the
+   * text.
+   */
+  get description_author(): Role | undefined {
+    const stored = this.repository && readDescription(this.repository, this);
+    if (!stored) return undefined;
+    return stored.model ? "ai" : "user";
   }
 
   /** Text that a description is made from: when it changes, the description is stale. */

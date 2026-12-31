@@ -7,6 +7,7 @@ import {
   Discussion,
   Library,
   MoodError,
+  Node,
   Recording,
   Reference,
   Repository,
@@ -185,6 +186,26 @@ describe("the index of a reference", () => {
     a.write(`${a.content}\n\nMore.`);
     await a.write_tree_index(outline, { model: "elsewhere-1", text });
     expect(await a.tree_index_status()).toBe("stale");
+  });
+
+  it("tells the words of the AI from those of the text", async () => {
+    const without = reference((await open(files)).repository);
+    expect(without.description_author).toBeUndefined();
+    await without.make_tree_index(); // from the headings
+    expect(await without.description_status()).toBe("current");
+    expect(without.description_author).toBeUndefined();
+    await without.write_description("Mine.");
+    expect(without.description_author).toBe("user");
+
+    const { repository } = await open(files, {
+      ai: fake(({ prompt }) => (prompt.includes("<source>") ? outline : "A description.")),
+    });
+    const a = reference(repository);
+    await a.make_tree_index();
+    expect(a.description_author).toBe("ai");
+    await a.describe();
+    expect(a.description_author).toBe("ai");
+    expect(repository.create(Node, { title: "New" }).description_author).toBeUndefined();
   });
 
   it("gives the description, unless one was written after it", async () => {

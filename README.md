@@ -280,6 +280,14 @@ console.log(repository.changes); // What save() is about to write
 await repository.save();
 ```
 
+A new repository starts with its root. In the same way, a folder that only groups nodes can become one of them, which then contains the others:
+
+```ts
+const repository = await Repository.open(folder("path/to/new-repository"), { classes: [Author] });
+repository.create(Author, { title: "Jane Doe", firstname: "Jane", lastname: "Doe" }, { at: "" });
+await repository.save();
+```
+
 The models are given when the repository is opened: one answers prompts, one computes embeddings and one transcribes recordings. Each is optional, and each can come from a different provider:
 
 ```ts

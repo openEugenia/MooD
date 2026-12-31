@@ -413,6 +413,40 @@ describe("new nodes", () => {
     expect(repository.get("f")).toBeUndefined();
   });
 
+  it("can be the root of a new repository", async () => {
+    const { repository, store } = await open({ "notes.txt": "Kept." });
+    const root = repository.create(Library, { title: "Home" }, { at: "", content: "Hello." });
+    expect(root.path).toBe("");
+    const emma = root.add(Book, { title: "Emma" });
+    expect(emma.parent).toBe(root);
+    await repository.save();
+    expect((await store.list()).sort()).toEqual(["emma/index.md", "index.md", "notes.txt"]);
+    expect(() => repository.create(Node, { title: "Other" }, { at: "" })).toThrow("already");
+  });
+
+  it("can be put in a folder that only groups nodes, which they then contain", async () => {
+    const { repository } = await open({
+      "index.md": file({ id: "root", type: "node", title: "Root" }),
+      "group/emma/index.md": file({ id: "emma", type: "book", title: "Emma" }),
+      "notes/a/index.md": file({ id: "a", type: "node", title: "A" }),
+      "file.txt": "Text.",
+    });
+    const [root, emma] = [repository.get("root")!, repository.get("emma")!];
+    expect(emma.parent).toBe(root);
+    const library = repository.create(Library, { title: "Books" }, { at: "group" });
+    expect([library.path, library.parent, emma.parent]).toEqual(["group", root, library]);
+    expect(repository.validate()).toEqual([]);
+
+    const { changes } = repository;
+    const at = (path: string) => () => repository.create(Library, { title: "L" }, { at: path });
+    expect(at("group")).toThrow("already the folder of “Books”");
+    expect(at("notes")).toThrow("A node of type “library” cannot contain a “node”.");
+    expect(at("group/emma/x")).toThrow("A node of type “book” cannot contain a “library”.");
+    for (const path of ["_x", "a/../b", "/x", "x/", "file.txt"])
+      expect(at(path), path).toThrow("cannot be the folder");
+    expect(repository.changes).toEqual(changes);
+  });
+
   it("are discussions in the folder of the discussions", async () => {
     const { repository } = await open(tree, { discussionsFolder: "talks" });
     const message = repository.get("a")!.discuss("Why?");
