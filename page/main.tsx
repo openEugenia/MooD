@@ -1,7 +1,10 @@
-/** The page is plain HTML: only the demo needs a program. */
+/** The page is plain HTML: a program is only needed to choose a class, and for the demo. */
 import "@openeugenia/mood/react/graph.css";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { linkViews } from "./object.ts";
+
+linkViews(document.getElementById("object")!);
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("button[data-copy]"))
   button.addEventListener("click", async () => {

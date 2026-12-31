@@ -1,0 +1,39 @@
+classDiagram
+  direction LR
+  Node <|-- Author
+  Node <|-- Library
+  Node <|-- Reference
+  Node <|-- Section
+  Author *-- Library
+  Library *-- Reference
+  Reference *-- Section
+
+  class Node {
+    id
+    type
+    title
+    visibility
+    created_at
+    modified_at
+    content
+    move(parent)
+    discuss(message)
+    search(query)
+  }
+  class Author {
+    firstname
+    lastname
+    affiliation
+    full_name()
+  }
+  class Library
+  class Reference {
+    kind
+    authors
+    published_at
+    url
+    make_tree_index()
+  }
+  class Section {
+    order
+  }

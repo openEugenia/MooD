@@ -22,7 +22,7 @@ Note-taking tools already cover part of this: Obsidian has YAML properties and l
 
 **Status:** this document is the specification of MooD, and what it describes is implemented: the [core library](#using-the-library), which reads, checks, changes and writes the nodes of a repository, the [shared classes](#library-and-references), which index references and transcribe recordings, the [search](#search), which finds nodes and answers questions from them, the [interface](#the-interface), and the [imports](#modularity) from other repositories. The package is not on npm yet.
 
-The [page of the project](https://openeugenia.github.io/MooD/) shows the interface on a small example, beside the file of the active card: a change of one appears in the other.
+The [page of the project](https://openeugenia.github.io/MooD/) shows the classes of an example beside its folders and its files, then the interface on another one: a change of a card appears in its file, and the other way round.
 
 [Eugenia](https://github.com/openEugenia/eugenia), a personal knowledge wiki on git, is built on MooD: each of its wikis is a MooD repository. It is the [most complete example](#eugenia-a-personal-knowledge-wiki) below.
 
@@ -405,7 +405,7 @@ pnpm test
 pnpm typecheck
 pnpm build
 pnpm demo      # The interface, on the repositories of examples/
-pnpm page      # The page of the project, from page/
+pnpm page      # The pages of the project, from page/ (pnpm page:diagram draws their diagram again)
 pnpm test:e2e  # The interface and the page, tested in a browser
 ```
 

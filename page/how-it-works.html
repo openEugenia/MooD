@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>How MooD works</title>
+    <meta
+      name="description"
+      content="How MooD turns the Markdown files of a git repository into objects: classes, folders, searches, imports, and what stays under your control."
+    />
+    <link rel="canonical" href="https://openeugenia.github.io/MooD/how-it-works.html" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://openeugenia.github.io/MooD/how-it-works.html" />
+    <meta property="og:title" content="How MooD works" />
+    <meta
+      property="og:description"
+      content="Classes, folders, searches, imports, and what stays under your control."
+    />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./page.css" />
+  </head>
+  <body>
+    <!-- part: header -->
+    <main>
+      <div class="dark top">
+        <section class="wide intro">
+          <h1>How it works</h1>
+          <div>
+            <p>
+              A file has a class, and its folder says what it contains. Everything else comes from
+              these two ideas.
+            </p>
+            <nav class="contents" aria-label="On this page">
+              <a href="#classes">Classes</a>
+              <a href="#files">Files</a>
+              <a href="#search">Search</a>
+              <a href="#imports">Imports</a>
+              <a href="#control">Control</a>
+              <a href="#eugenia">Eugenia</a>
+            </nav>
+          </div>
+        </section>
+      </div>
+
+      <section class="band" id="classes">
+        <div class="wide pair">
+          <div>
+            <h2>The class says what a file can do</h2>
+            <p>
+              The <code>type</code> of a file names its class, which is written in TypeScript. The
+              checks, the forms, the cards and the commands of the interface all come from it, so a
+              new class needs no interface code.
+            </p>
+            <dl>
+              <dt>Attributes are checked</dt>
+              <dd>
+                They are described with Zod. A missing attribute, an unknown identifier or a broken
+                link is reported with its file.
+              </dd>
+              <dt>Methods compute, or ask an AI</dt>
+              <dd>
+                A request to a model has a prompt, and an output format that is checked before the
+                answer is used. Most of them also have a fallback for when there is no model.
+              </dd>
+              <dt>Subclasses inherit all of it</dt>
+              <dd>
+                A book is a reference with an ISBN. The search, the index and the commands of
+                references work on books too.
+              </dd>
+              <dt>A repository never brings code</dt>
+              <dd>
+                Classes are packages, installed when an app is built. A file whose class is not
+                installed is still read, with its title and its text.
+              </dd>
+            </dl>
+          </div>
+          <figure>
+            <figcaption>The class of an author</figcaption>
+            <pre tabindex="0"><code><!-- code: ../examples/author/classes.ts --></code></pre>
+          </figure>
+        </div>
+      </section>
+
+      <section class="band band--soft" id="files">
+        <div class="wide pair pair--turned">
+          <figure>
+            <figcaption>The repository of an author</figcaption>
+            <pre tabindex="0"><code>index.md                    <i class="comment">Jane Doe</i>
+library/
+  index.md                  <i class="comment">her library</i>
+  article-on-lilith/
+    index.md                <i class="comment">a reference</i>
+    _embedding.json         <i class="comment">made by a model</i>
+    _index/                 <i class="comment">made by a model</i>
+      index.md              <i class="comment">its summary</i>
+      origins/index.md      <i class="comment">a section</i>
+discussions/
+  where-does-lilith-come-from/
+    index.md                <i class="comment">a discussion</i>
+    1/index.md              <i class="comment">a question</i>
+    1/1/index.md            <i class="comment">its answer</i></code></pre>
+          </figure>
+          <div>
+            <h2>The repository holds everything</h2>
+            <p>
+              A node is a folder with an <code>index.md</code>, and a folder inside it is a node
+              that it contains. The most general ones are at the top, the details at the bottom.
+            </p>
+            <dl>
+              <dt>Git keeps the history</dt>
+              <dd>
+                The copy on your computer is the reference. GitHub, or any other forge, is a way to
+                synchronize and publish it.
+              </dd>
+              <dt>What a program derives can be made again</dt>
+              <dd>
+                Embeddings, indexes and descriptions are kept beside the text they come from, with
+                its fingerprint. When the text changes, MooD knows which ones are stale.
+              </dd>
+              <dt>Private unless you say otherwise</dt>
+              <dd>
+                The public repository is generated from the public nodes only. If something private
+                would go with them, nothing is published and the problem is reported.
+              </dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="search">
+        <div class="wide">
+          <div class="lead">
+            <h2>Three searches, which make up for each other</h2>
+            <p>
+              MooD looks for words, compares meanings, and lets an AI read the tree from the top
+              down. You choose which ones run. In our benchmark, meaning alone gives nearly the best
+              answers for a quarter of the reading, and adding the tree finds every node.
+            </p>
+          </div>
+          <div class="scroll">
+            <table class="bars">
+              <thead>
+                <tr>
+                  <th scope="col">Search</th>
+                  <th scope="col">Nodes found</th>
+                  <th scope="col">Right answers</th>
+                  <th scope="col">Tokens read per question</th>
+                </tr>
+              </thead>
+              <tbody>
+                <!-- benchmark -->
+              </tbody>
+            </table>
+          </div>
+          <p class="small">
+            25 questions about 63 short notes on an imaginary island, asked once with
+            mistral-small-latest and mistral-embed on 30 December 2026. These figures give an order
+            of magnitude.
+            <a href="https://github.com/openEugenia/MooD#benchmark">How it is measured</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="band band--soft" id="imports">
+        <div class="wide">
+          <div class="lead">
+            <h2>Nodes are reused from one repository to another</h2>
+            <p>
+              A conference can import its authors from their own repositories. It gets a copy, which
+              stays readable offline and remembers its source. Only the nodes come: their schema and
+              their methods are those of the classes you have installed.
+            </p>
+          </div>
+          <div class="travel">
+            <figure>
+              <figcaption>jane-doe/site</figcaption>
+              <pre tabindex="0"><code><mark>index.md</mark>
+<mark>library/</mark>
+  <mark>article-on-lilith/</mark></code></pre>
+            </figure>
+            <p class="travel__way"><span>copied with what it contains</span></p>
+            <figure>
+              <figcaption>your-conference</figcaption>
+              <pre tabindex="0"><code>index.md
+authors/
+  <mark>jane-doe/index.md</mark>
+  <mark>jane-doe/library/</mark>
+    <mark>article-on-lilith/</mark>
+cycles/</code></pre>
+            </figure>
+          </div>
+          <div class="pair pair--even changes">
+            <div>
+              <h3>When the source changes, you decide</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Source</th>
+                    <th scope="col">Your copy</th>
+                    <th scope="col">What MooD does</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>changed</td>
+                    <td>as it came</td>
+                    <td>offers the new version</td>
+                  </tr>
+                  <tr>
+                    <td>changed</td>
+                    <td>changed too</td>
+                    <td>shows both, and lets you choose</td>
+                  </tr>
+                  <tr>
+                    <td>gone</td>
+                    <td>any</td>
+                    <td>keeps your copy, and says so</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <figure>
+              <figcaption>What the copy remembers</figcaption>
+              <pre tabindex="0"><code><i class="keyword">type</i>: author
+<i class="keyword">title</i>: Jane Doe
+<i class="keyword">imported_from</i>:
+  <i class="keyword">repo</i>: https://github.com/jane-doe/site
+  <i class="keyword">path</i>: index.md
+  <i class="keyword">commit</i>: 8f3c2d1
+  <i class="keyword">sha</i>: a2d07f6   <i class="comment"># the source, when it was copied</i>
+  <i class="keyword">copy</i>: 5c1e9b4  <i class="comment"># the copy, to tell whether you changed it</i></code></pre>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="band band--dark" id="control">
+        <div class="wide">
+          <div class="lead">
+            <h2>People stay in control</h2>
+            <p>
+              MooD is a step towards web3, in the sense of a decentralized and semantic web, where
+              people keep their own data as typed and linked nodes. No blockchain is involved.
+            </p>
+          </div>
+          <dl class="four">
+            <div>
+              <dt>Your files</dt>
+              <dd>They are on your computer, in a format that will outlive any app.</dd>
+            </div>
+            <div>
+              <dt>Your models</dt>
+              <dd>
+                Claude, a local model with Ollama, or any service whose API is compatible with the
+                one of OpenAI. Without a model, everything else still works.
+              </dd>
+            </div>
+            <div>
+              <dt>What the AI reads</dt>
+              <dd>The node you ask about and what it contains, unless you choose another scope.</dd>
+            </div>
+            <div>
+              <dt>What the AI writes</dt>
+              <dd>New content is only a proposal, until you add it.</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section class="band" id="eugenia">
+        <div class="wide pair pair--even">
+          <div>
+            <h2>Eugenia is built on it</h2>
+            <p>
+              Eugenia is a personal wiki that helps you extract, structure and remember what you
+              learn. Each of its wikis is a MooD repository, and its graph is the one of
+              <a href="./#try">the demo</a>.
+            </p>
+            <p class="actions">
+              <a
+                class="oe-button oe-button--secondary"
+                href="https://openeugenia.github.io/eugenia/"
+                >Open Eugenia</a
+              >
+              <a class="oe-button oe-button--ghost" href="https://github.com/openEugenia/eugenia"
+                >See its code</a
+              >
+            </p>
+          </div>
+          <div class="adds">
+            <dl>
+              <div>
+                <dt>Category</dt>
+                <dd>sums up what it contains</dd>
+              </div>
+              <div>
+                <dt>Knowledge</dt>
+                <dd>a precise statement, with its references</dd>
+              </div>
+              <div>
+                <dt>Flashcard</dt>
+                <dd>a question on it, with a mastery that fades</dd>
+              </div>
+              <div>
+                <dt>Quiz</dt>
+                <dd>a discussion that asks the flashcards</dd>
+              </div>
+            </dl>
+            <p>The four classes that Eugenia adds. The rest comes from MooD.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <!-- part: footer -->
+  </body>
+</html>

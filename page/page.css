@@ -101,6 +101,36 @@ body {
   color: var(--oe-color-text-muted);
   font-size: 1.125rem;
 }
+.intro--home {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.75rem 4rem;
+  padding-block: clamp(1rem, 2.5vw, 1.75rem) 1.25rem;
+}
+.intro--home h1 {
+  grid-column: 1 / -1;
+  max-width: none;
+  margin: 0;
+  font-size: clamp(2.4rem, 4.6vw, 3.6rem);
+}
+.intro--home p {
+  max-width: 52rem;
+  margin-block: 0.35rem 0;
+  font-size: 1.0625rem;
+}
+.intro .promise {
+  color: var(--oe-color-text);
+  font-size: 1.375rem;
+  line-height: 1.35;
+}
+.contents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin-top: 1rem;
+}
+.contents a {
+  padding-block: 0.4rem;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -114,6 +144,181 @@ body {
 }
 .actions .oe-button--ghost {
   --_border: var(--oe-color-border-strong);
+}
+
+/* ---- A file, its class and its folder ------------------------------------------------- */
+
+/* What comes from the class of the file, and what comes from `Node`. */
+.object {
+  --own: light-dark(#a3460f, #f0a274);
+  --inherited: var(--oe-color-primary);
+
+  display: grid;
+  grid-template: "classes file" auto "folders file" 1fr / minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 0.75rem 1.5rem;
+}
+.object__classes {
+  grid-area: classes;
+}
+.object__folders {
+  grid-area: folders;
+}
+.object__file {
+  display: flex;
+  flex-direction: column;
+  grid-area: file;
+}
+.object figcaption {
+  margin-bottom: 0;
+}
+.object__classes .scroll,
+.tree,
+.object__file pre {
+  border: 1px solid var(--oe-color-border);
+  border-radius: var(--oe-radius-lg);
+  background: var(--oe-color-surface);
+}
+.object__classes .scroll {
+  padding: 0.5rem;
+}
+.object svg {
+  display: block;
+  width: 100%;
+  min-width: 40rem;
+  height: auto;
+}
+.object svg text {
+  fill: var(--oe-color-text-muted);
+  font-family: var(--oe-font-sans);
+  font-size: 14px;
+}
+.object svg .title {
+  fill: var(--oe-color-text);
+}
+.object svg :is(rect, path) {
+  fill: none;
+  stroke: var(--oe-color-border-strong);
+  stroke-width: 1.5;
+}
+.object svg rect {
+  fill: var(--oe-color-surface-raised);
+  rx: 4px;
+}
+.object svg .composition {
+  fill: var(--oe-color-border-strong);
+}
+.object svg .edge.is-active path {
+  stroke: var(--inherited);
+}
+.object svg .node {
+  cursor: pointer;
+  outline: none;
+}
+.object svg .node:hover rect {
+  stroke: var(--oe-color-text);
+}
+.object svg [data-id="Node"] :is(rect, .divider) {
+  stroke: var(--inherited);
+}
+.object svg .node[aria-pressed="true"] :is(rect, .divider) {
+  stroke: var(--own);
+  stroke-width: 2.5;
+}
+.object svg [data-id="Node"][aria-pressed="true"] :is(rect, .divider) {
+  stroke: var(--inherited);
+}
+.object svg .node[aria-pressed="true"] text {
+  fill: var(--oe-color-text);
+}
+.object svg .node:focus-visible rect {
+  stroke: var(--oe-color-focus);
+  stroke-width: 4;
+}
+.tree {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  font: 0.8125rem/1.5 var(--oe-font-mono);
+  list-style: none;
+}
+.tree li {
+  margin: 0;
+  padding-left: calc(var(--depth) * 1.25rem);
+}
+.tree :is(button, .folder) {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.16rem 0.5rem;
+  border: 0;
+  border-radius: var(--oe-radius-sm);
+  background: none;
+  color: var(--oe-color-text-muted);
+  font: inherit;
+  text-align: start;
+}
+.tree button {
+  color: var(--oe-color-text);
+  cursor: pointer;
+}
+.tree :is(button, .folder) span {
+  color: var(--oe-color-text-muted);
+}
+.tree button:hover {
+  background: var(--oe-color-surface-raised);
+}
+.tree button[aria-pressed="true"] {
+  background: var(--oe-color-surface-raised);
+  box-shadow: inset 2px 0 0 var(--own);
+}
+.tree button[aria-pressed="true"] span {
+  color: var(--own);
+}
+.object[data-class="Node"] {
+  --own: var(--oe-color-text-muted);
+}
+.object[data-class="Node"] .tree button span {
+  color: var(--inherited);
+}
+#path {
+  font-family: var(--oe-font-mono);
+  overflow-wrap: anywhere;
+}
+.signs,
+.origins {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+}
+.origins i {
+  color: var(--inherited);
+  font-style: normal;
+}
+.origins .own,
+.object pre .own .keyword {
+  color: var(--own);
+}
+.object__file pre {
+  flex: 1 1 24rem;
+  max-height: 27rem;
+  padding: 1rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.object__about {
+  min-height: 6.5rem;
+  margin-top: 0.75rem;
+  color: var(--oe-color-text-muted);
+}
+.object__about p {
+  margin: 0;
+}
+.object__about strong {
+  color: var(--oe-color-text);
+}
+[hidden] {
+  display: none !important;
 }
 
 /* ---- The demo ------------------------------------------------------------------ */
@@ -178,7 +383,7 @@ figcaption button:hover {
   min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--oe-color-border);
-  background: var(--oe-logo-bg);
+  background: var(--oe-color-surface);
 }
 .file__path,
 .file__check {
@@ -487,7 +692,11 @@ footer.band {
 /* ---- Narrower screens ------------------------------------------------------------- */
 
 @media (width < 60rem) {
+  .object {
+    grid-template: "classes" "file" "folders" / minmax(0, 1fr);
+  }
   .intro,
+  .intro--home,
   .lead,
   .pair {
     grid-template-columns: minmax(0, 1fr);
@@ -525,9 +734,6 @@ footer.band {
   }
 }
 @media (width < 40rem) {
-  .far {
-    display: none;
-  }
   .four {
     grid-template-columns: minmax(0, 1fr);
   }

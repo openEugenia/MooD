@@ -1,5 +1,5 @@
 /** Colors for the code of the page: just enough for TypeScript, and for the files of a repository. */
-const escape = (text: string): string =>
+export const escape = (text: string): string =>
   text.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 /** The first group that matches gives its name to the piece of text. */

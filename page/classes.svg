@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 752 356" role="img" aria-label="Class diagram. Author, Library, Reference and Section inherit from Node. An author contains a library, which contains references, which contain sections.">
+<g class="edgePaths">
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Node_Author_1">
+<path d="M168.53,89.5L202.28,89.5"/>
+<path class="marker extension" d="M161.53,89.5L168.53,84.5L168.53,94.5Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Node_Library_2">
+<path d="M168.53,206L320.15,206A5,5 0 0,0 325.15,201L325.15,160.75A5,5 0 0,1 330.15,155.75L350.15,155.75"/>
+<path class="marker extension" d="M161.53,206L168.53,201L168.53,211Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Node_Reference_3">
+<path d="M168.53,226L472.67,226"/>
+<path class="marker extension" d="M161.53,226L168.53,221L168.53,231Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Node_Section_4">
+<path d="M168.53,302L637.44,302A5,5 0 0,0 642.44,297L642.44,227.5A5,5 0 0,1 647.44,222.5L667.44,222.5"/>
+<path class="marker extension" d="M161.53,302L168.53,297L168.53,307Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Author_Library_5">
+<path d="M319.9,89.5L321.21,89.5A3.94,3.94 0 0,1 325.15,93.44L325.15,134.75A5,5 0 0,0 330.15,139.75L350.15,139.75"/>
+<path class="marker composition" d="M302.9,89.5L311.4,83.5L319.9,89.5L311.4,95.5Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Library_Reference_6">
+<path d="M442.42,147.75L472.67,147.75"/>
+<path class="marker composition" d="M425.42,147.75L433.92,141.75L442.42,147.75L433.92,153.75Z"/>
+</g>
+<g class="edge relation edge-thickness-normal edge-pattern-solid" data-id="id_Reference_Section_7">
+<path d="M637.19,175.5L638.51,175.5A3.94,3.94 0 0,1 642.44,179.44L642.44,201.5A5,5 0 0,0 647.44,206.5L667.44,206.5"/>
+<path class="marker composition" d="M620.19,175.5L628.69,169.5L637.19,175.5L628.69,181.5Z"/>
+</g>
+</g>
+<g class="edgeLabels"/>
+<g class="nodes">
+<g class="node default" data-id="Node" transform="translate(8,65)">
+<rect class="outer-path" x="0" y="0" width="144.28" height="283"/>
+<path class="divider" d="M0,41L144.28,41"/>
+<path class="divider" d="M0,202L144.28,202"/>
+<text class="title" text-anchor="middle" xml:space="preserve">
+<tspan x="72.14" y="26" font-weight="bold">Node</tspan>
+</text>
+<text class="member attribute" data-id="Node#1" x="12" y="67" text-anchor="start">id</text>
+<text class="member attribute" data-id="Node#2" x="12" y="87" text-anchor="start">type</text>
+<text class="member attribute" data-id="Node#3" x="12" y="107" text-anchor="start">title</text>
+<text class="member attribute" data-id="Node#4" x="12" y="127" text-anchor="start">visibility</text>
+<text class="member attribute" data-id="Node#5" x="12" y="147" text-anchor="start">created_at</text>
+<text class="member attribute" data-id="Node#6" x="12" y="167" text-anchor="start">modified_at</text>
+<text class="member attribute" data-id="Node#7" x="12" y="187" text-anchor="start">content</text>
+<text class="member method" data-id="Node#8" x="12" y="228" text-anchor="start">move(parent)</text>
+<text class="member method" data-id="Node#9" x="12" y="248" text-anchor="start">discuss(message)</text>
+<text class="member method" data-id="Node#10" x="12" y="268" text-anchor="start">search(query)</text>
+</g>
+<g class="node default" data-id="Author" transform="translate(202.28,8)">
+<rect class="outer-path" x="0" y="0" width="97.87" height="163"/>
+<path class="divider" d="M0,41L97.87,41"/>
+<path class="divider" d="M0,122L97.87,122"/>
+<text class="title" text-anchor="middle" xml:space="preserve">
+<tspan x="48.93" y="26" font-weight="bold">Author</tspan>
+</text>
+<text class="member attribute" data-id="Author#1" x="12" y="67" text-anchor="start">firstname</text>
+<text class="member attribute" data-id="Author#2" x="12" y="87" text-anchor="start">lastname</text>
+<text class="member attribute" data-id="Author#3" x="12" y="107" text-anchor="start">affiliation</text>
+<text class="member method" data-id="Author#4" x="12" y="148" text-anchor="start">full_name()</text>
+</g>
+<g class="node default" data-id="Library" transform="translate(350.15,127.25)">
+<rect class="outer-path" x="0" y="0" width="72.52" height="41"/>
+<text class="title" text-anchor="middle" xml:space="preserve">
+<tspan x="36.26" y="26" font-weight="bold">Library</tspan>
+</text>
+</g>
+<g class="node default" data-id="Reference" transform="translate(472.67,84)">
+<rect class="outer-path" x="0" y="0" width="144.78" height="183"/>
+<path class="divider" d="M0,41L144.78,41"/>
+<path class="divider" d="M0,142L144.78,142"/>
+<text class="title" text-anchor="middle" xml:space="preserve">
+<tspan x="72.39" y="26" font-weight="bold">Reference</tspan>
+</text>
+<text class="member attribute" data-id="Reference#1" x="12" y="67" text-anchor="start">kind</text>
+<text class="member attribute" data-id="Reference#2" x="12" y="87" text-anchor="start">authors</text>
+<text class="member attribute" data-id="Reference#3" x="12" y="107" text-anchor="start">published_at</text>
+<text class="member attribute" data-id="Reference#4" x="12" y="127" text-anchor="start">url</text>
+<text class="member method" data-id="Reference#5" x="12" y="168" text-anchor="start">make_tree_index()</text>
+</g>
+<g class="node default" data-id="Section" transform="translate(667.44,173.5)">
+<rect class="outer-path" x="0" y="0" width="75.97" height="82"/>
+<path class="divider" d="M0,41L75.97,41"/>
+<text class="title" text-anchor="middle" xml:space="preserve">
+<tspan x="37.98" y="26" font-weight="bold">Section</tspan>
+</text>
+<text class="member attribute" data-id="Section#1" x="12" y="67" text-anchor="start">order</text>
+</g>
+</g>
+</svg>
