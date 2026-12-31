@@ -116,9 +116,13 @@ test("a click moves the graph, and a link too", async ({ page }) => {
 test("the references unfold, with all they contain", async ({ page }) => {
   await toLilith(page);
   await press(page, "r", "ArrowRight");
+  // They are of two classes: each one has its group.
+  await expect(card(page, "Knowledge items (1)")).toBeVisible();
+  await expect(card(page, "References (1)")).toBeFocused();
+  await press(page, "ArrowRight");
   await expect(active(page)).toContainText("Article on Lilith");
-  expect(page.url()).toContain("/references/");
-  await press(page, "ArrowLeft", "ArrowLeft");
+  expect(page.url()).toContain("/references/+reference/");
+  await press(page, "ArrowLeft", "ArrowLeft", "ArrowLeft");
   await expect(card(page, /: Lilith/)).toBeFocused();
 });
 

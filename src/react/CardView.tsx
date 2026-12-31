@@ -199,7 +199,8 @@ const whatIs = ({ node, extra }: Card): string =>
 
 function titleOf(card: Card): string {
   if (card.kind !== "group") return card.extra?.title ?? card.node.title;
-  return `${card.group === "references" ? "References" : "Discussions"} (${card.count})`;
+  const title = card.family?.title ?? (card.group === "references" ? "References" : "Discussions");
+  return `${title} (${card.count})`;
 }
 
 /** What a screen reader says of a card. */

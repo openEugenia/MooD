@@ -113,6 +113,20 @@ describe("changes", () => {
     expect(repository.changes).toEqual([]);
   });
 
+  it("gives a node that moves the name that is asked for", async () => {
+    const { repository } = await open(tree);
+    const [a, b, d] = ["a", "b", "d"].map((id) => repository.get(id)!);
+    expect(b!.move(d!, { name: "beta" }).path).toBe("d/beta");
+    expect(b!.move(d!, { name: "gamma" }).path).toBe("d/gamma");
+    expect(b!.move(d!).path).toBe("d/gamma");
+    expect(a!.content).toContain("[C](../d/gamma/c/index.md)");
+    expect(repository.validate()).toEqual([]);
+    a!.move(d!);
+    for (const name of ["A", "", "x/y", "_index"])
+      expect(() => b!.move(d!, { name }), name).toThrow("cannot be the folder");
+    expect(b!.path).toBe("d/gamma");
+  });
+
   it("refuses moves that would break the tree", async () => {
     const { repository } = await open({
       ...tree,

@@ -9,6 +9,8 @@
  *   it is about;
  * - `A/references` and `A/discussions`: the two groups of A;
  * - `A/references/B`: the node B, seen from the references of A or inside one of them;
+ * - `A/references/+talk`: when these references are of several classes, those of one of them. The
+ *   node B is then at `A/references/+talk/B`;
  * - `A/shown/B`: the same for a node that A shows although it is elsewhere in the tree;
  * - `A/+name`: a card of the app that is not a node.
  */
@@ -16,6 +18,7 @@ import { Discussion, Node, type Shape } from "../node.ts";
 import { Reference } from "../library.ts";
 import type { Repository } from "../repository.ts";
 import type { TreeItem } from "./layout.ts";
+import { familiesOf, type Family } from "./style.ts";
 
 export type GroupKind = "references" | "discussions";
 
@@ -43,6 +46,8 @@ export interface Card extends TreeItem {
   /** The node, or the one that the group, the draft or the card of the app is under. */
   node: Node;
   group?: GroupKind;
+  /** The class of its nodes, for a group inside the references. */
+  family?: Pick<Family, "type" | "title">;
   extra?: Extra;
   /** Number of nodes it contains or folds. */
   count: number;
@@ -107,8 +112,18 @@ export class Graph {
   addressNear(node: Node, key: string): string {
     const own = this.addressOf(node);
     const prefix = prefixOf(key);
-    const near = [`${key}/${SHOWN}/${own}`, `${prefix}${SHOWN}/${own}`, `${prefix}${own}`];
-    return near.find((address) => this.branch(address)) ?? own;
+    const near = [
+      `${key}/${SHOWN}/${own}`,
+      `${prefix}${SHOWN}/${own}`,
+      `${prefix}${own}`,
+      // Among the same references, in another family
+      `${prefix.replace(/\/\+[^/]*\/$/, "/")}${own}`,
+    ];
+    for (const address of near) {
+      const card = this.branch(address)?.at(-1);
+      if (card) return card.key;
+    }
+    return own;
   }
 
   #nodeAt(address: string): Node | undefined {
@@ -170,6 +185,12 @@ export class Graph {
     return { ...under(owner, group), kind: "group", node: owner.node, group, count };
   }
 
+  /** The references of one class, inside those of a node. */
+  #family(references: Card, { type, title, nodes }: Family): Card {
+    const place = under(references, familyStep(type));
+    return { ...references, ...place, family: { type, title }, count: nodes.length };
+  }
+
   #extra(owner: Card, extra: Extra): Card {
     const count = extra.children?.length ?? 0;
     return { ...under(owner, nameOf(extra)), kind: "extra", node: owner.node, extra, count };
@@ -205,10 +226,8 @@ export class Graph {
       } else if (step === "references") {
         const references = this.referencesOf(owner, branch);
         if (references.length === 0) return null;
-        const folded = this.#group(owner, step, references.length);
-        branch.push(folded);
-        if (rest.length === 0) break;
-        if (!this.#enter(branch, references, rest.shift()!, `${folded.key}/`)) return null;
+        branch.push(this.#group(owner, step, references.length));
+        if (rest.length > 0 && !this.#unfold(branch, references, rest)) return null;
       } else if (step === SHOWN) {
         const nodes = this.#shownBy(owner);
         if (!this.#enter(branch, nodes, rest.shift() ?? "", `${owner.key}/${SHOWN}/`)) return null;
@@ -223,14 +242,36 @@ export class Graph {
     return branch;
   }
 
+  /**
+   * Continues a branch through references, by their family if there are several. An address without
+   * it, or with one that is no longer needed, leads to the same card.
+   */
+  #unfold(branch: Card[], references: readonly Node[], rest: string[]): boolean {
+    const families = familiesOf(references);
+    const named = rest[0]!.startsWith("+") ? rest.shift() : undefined;
+    const steps = named === undefined ? this.#stepsFrom(references, rest[0]!) : [];
+    const family = families.find(({ type, nodes }) =>
+      named === undefined ? nodes.includes(steps[0] as Node) : familyStep(type) === named,
+    );
+    if (!family) return false;
+    if (families.length > 1) branch.push(this.#family(branch.at(-1)!, family));
+    if (rest.length === 0) return true;
+    return this.#enter(branch, family.nodes, rest.shift()!, `${branch.at(-1)!.key}/`);
+  }
+
   /** Continues a branch through one of these nodes, down to the one at an address. */
   #enter(branch: Card[], nodes: readonly Node[], address: string, prefix: string): boolean {
+    const steps = this.#stepsFrom(nodes, address);
+    this.#follow(branch, steps, prefix);
+    return steps.length > 0;
+  }
+
+  /** The way from one of these nodes to the one at an address, or nothing if there is none. */
+  #stepsFrom(nodes: readonly Node[], address: string): Step[] {
     const target = this.#nodeAt(address);
     const steps = target ? this.#stepsTo(target) : [];
     const from = steps.findLastIndex((s) => s !== "discussions" && nodes.includes(s));
-    if (from < 0) return false;
-    this.#follow(branch, steps.slice(from), prefix);
-    return true;
+    return from < 0 ? [] : steps.slice(from);
   }
 
   #follow(branch: Card[], steps: readonly Step[], prefix: string): void {
@@ -269,10 +310,13 @@ export class Graph {
       const prefix = prefixOf(branch.at(-2)!.key);
       return this.discussionsOf(card.node).map((d) => this.#card(d, card, prefix));
     }
-    if (card.group === "references")
-      return this.referencesOf(branch.at(-2)!, branch.slice(0, -1)).map((n) =>
-        this.#card(n, card, `${card.key}/`),
-      );
+    if (card.group === "references") {
+      const above = branch.slice(0, card.family ? -2 : -1);
+      const families = familiesOf(this.referencesOf(above.at(-1)!, above));
+      if (!card.family && families.length > 1) return families.map((f) => this.#family(card, f));
+      const { nodes } = families.find((f) => f.type === card.family?.type) ?? families[0]!;
+      return nodes.map((n) => this.#card(n, card, `${card.key}/`));
+    }
     const references = this.referencesOf(card, branch).length;
     const discussions = card.kind === "node" ? this.discussionsOf(card.node).length : 0;
     const elsewhere = new Set(this.#shownBy(card));
@@ -312,10 +356,14 @@ export class Graph {
     const written = draftedBy(address);
     if (written === null) return this.branch(address);
     const branch = this.branch(written);
-    // Once the text is written, or if it was stopped, the card it was under.
-    return branch && drafts?.has(written) ? [...branch, draftOf(branch.at(-1)!)] : branch;
+    if (branch && drafts?.has(written)) return [...branch, draftOf(branch.at(-1)!)];
+    // A class can have the same name. Once the text is written, or if it was stopped, the card it
+    // was under.
+    return this.branch(address) ?? branch;
   }
 }
+
+const familyStep = (type: string): string => `+${encodeURIComponent(type)}`;
 
 const nameOf = (extra: Extra): string => `+${encodeURIComponent(extra.name)}`;
 

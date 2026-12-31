@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { DerivedStatus } from "../derived.ts";
 import { fieldsOf } from "../graph/fields.ts";
-import { kindOf } from "../graph/style.ts";
+import { familiesOf, kindOf } from "../graph/style.ts";
 import { originOf } from "../import.ts";
 import { MANAGED, type Node, type Role } from "../node.ts";
 import { joinPath } from "../text/paths.ts";
@@ -145,13 +145,18 @@ function Nodes({ title, nodes }: { title: string; nodes: readonly Node[] }) {
   return (
     <section>
       <h3>{title}</h3>
-      <ul>
-        {nodes.map((n) => (
-          <li key={n.path}>
-            <NodeLink to={n} /> <span className="mood-muted">{kindOf(n)}</span>
-          </li>
-        ))}
-      </ul>
+      {familiesOf(nodes).map((family) => (
+        <Fragment key={family.type}>
+          <h4>{family.title}</h4>
+          <ul>
+            {family.nodes.map((n) => (
+              <li key={n.path}>
+                <NodeLink to={n} />
+              </li>
+            ))}
+          </ul>
+        </Fragment>
+      ))}
     </section>
   );
 }

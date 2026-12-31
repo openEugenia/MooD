@@ -622,6 +622,7 @@ The graph shows the surroundings of one node, the **active card**: the branch th
 - **The tree reads from left to right.** The branch of the active card lies on one straight line, with its siblings above and below.
 - **The active card is centered, at its real size.** The others move around it in a short animation, and show how many children they hide.
 - **References and discussions are folded** into two groups, above and below the children. Each shows its number of nodes, and unfolds when it becomes active. The first one holds the nodes that this one refers to, and the references that refer to it.
+- **References of several classes are grouped by class.** Those of an author can be “Articles”, “Talks” and “Interviews”: each of these groups shows its number of nodes, and unfolds in the same way. The page of a node lists the nodes linked to it in these groups too.
 - **A node opened from the references of another one is shown there with all it contains**, so that going back to the left returns to where the user came from.
 - **The layout is computed.** Users never have to arrange the cards themselves.
 - **Each class has its own color and card shape**, from its `style`. Discussions stay grey, so that the content stands out.

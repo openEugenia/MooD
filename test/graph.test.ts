@@ -38,7 +38,9 @@ import { fake, file, open } from "./helpers.ts";
 const path = fileURLToPath(new URL("../examples/eugenia/repository", import.meta.url));
 
 const names = (cards: readonly Card[]): string[] =>
-  cards.map((c) => (c.kind === "node" ? c.node.title : `(${c.group ?? c.kind} ${c.count})`));
+  cards.map((c) =>
+    c.kind === "node" ? c.node.title : `(${c.family?.title ?? c.group ?? c.kind} ${c.count})`,
+  );
 
 describe("the graph", () => {
   let repository: Repository;
@@ -81,17 +83,70 @@ describe("the graph", () => {
       expect.stringMatching(/^What is the name of the female demon/),
       "(discussions 1)",
     ]);
-    expect(under(view(`${lilith}/references`))).toEqual(["Article on Lilith", "Black Moon"]);
+    expect(under(view(`${graph.addressOf(node("Demo wiki"))}/references`))).toEqual([
+      "Lilith",
+      "Black Moon",
+    ]);
     expect(under(view(`${lilith}/discussions`))).toEqual(["Lilith and the Black Moon"]);
   });
 
+  it("groups the references by class when there are several", () => {
+    const lilith = graph.addressOf(node("Lilith"));
+    const references = `${lilith}/references`;
+    const shown = view(references);
+    expect(under(shown)).toEqual(["(References 1)", "(Knowledge items 1)"]);
+    expect(neighbor(shown, "right")!.key).toBe(`${references}/+reference`);
+    expect(under(view(`${references}/+reference`))).toEqual(["Article on Lilith"]);
+    expect(names(view(`${references}/+knowledge`).cards)).toEqual([
+      "Demo wiki",
+      "Religion and beliefs",
+      "Lilith",
+      "(references 2)",
+      "(References 1)",
+      "(Knowledge items 1)",
+      "Black Moon",
+    ]);
+    expect(graph.view(`${references}/+quiz`)).toBeNull();
+
+    // An address without the class leads to the same card, and a node is found in the other group.
+    const moon = `${references}/+knowledge/${graph.addressOf(node("Black Moon"))}`;
+    expect(view(`${references}/${graph.addressOf(node("Black Moon"))}`).active.key).toBe(moon);
+    const article = `${references}/+reference/${graph.addressOf(node("Article on Lilith"))}`;
+    expect(graph.addressNear(node("Black Moon"), article)).toBe(moon);
+
+    // With one class left, there is no group to go through.
+    node("Black Moon").remove({ recursive: true });
+    graph = new Graph(repository);
+    expect(under(view(references))).toEqual(["Article on Lilith"]);
+    expect(view(`${references}/+reference`).active.key).toBe(references);
+    expect(view(article).active.key).toBe(article.replace("/+reference", ""));
+  });
+
+  it("groups the references of a class named “draft”, or that is not installed", async () => {
+    class Draft extends Node {
+      static override type = "draft";
+    }
+    const { repository: other } = await open(
+      {
+        "a/index.md": file({ id: "a", title: "A" }, "[B](../b/index.md) [C](../c/index.md)"),
+        "b/index.md": file({ id: "b", type: "draft", title: "B" }),
+        "c/index.md": file({ id: "c", type: "field study", title: "C" }),
+      },
+      { classes: [Draft] },
+    );
+    graph = new Graph(other);
+    expect(under(view("a/references"))).toEqual(["(Drafts 1)", "(Field studies 1)"]);
+    expect(under(view("a/references/+draft"))).toEqual(["B"]);
+    expect(under(view("a/references/+field%20study"))).toEqual(["C"]);
+  });
+
   it("shows a node again among references, with all it contains", () => {
-    const from = `${graph.addressOf(node("Black Moon"))}/references`;
+    const from = `${graph.addressOf(node("Black Moon"))}/references/+reference`;
     const article = node("Wikipedia: Black Moon Lilith");
     const section = article.children.find((n) => n.title === "The name")!;
     const address = `${from}/${graph.addressOf(section)}`;
     expect(branch(address).slice(-3)).toEqual([
-      expect.stringMatching(/^\(references/),
+      expect.stringMatching(/^\(References/),
       article.title,
       "The name",
     ]);

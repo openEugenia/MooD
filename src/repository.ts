@@ -485,8 +485,7 @@ export class Repository implements Scope {
     const taken = this.#taken(dir);
     for (const path of planned) if (dirname(path) === dir) taken.add(basename(path).toLowerCase());
     const { name = type.folder_name(title, taken) } = place;
-    if (name === "" || /[/\\]/.test(name) || isReservedName(name) || taken.has(name.toLowerCase()))
-      throw new MoodError(`“${name}” cannot be the folder of a new node.`);
+    checkName(name, taken);
     return joinPath(dir, name);
   }
 
@@ -511,11 +510,16 @@ export class Repository implements Scope {
     if (!parent.class.accepts(node.class))
       throw new MoodError(`A node of type “${parent.type}” cannot contain a “${node.type}”.`);
     const dir = this.#destination(parent, placement.folder);
-    if (dir === dirname(node.path)) return;
+    const current = basename(node.path);
+    const { name } = placement;
+    if (dir === dirname(node.path) && (name ?? current) === current) return;
     const taken = this.#taken(dir);
-    const name = basename(node.path);
-    const free = !taken.has(name.toLowerCase());
-    this.#relocate(node, joinPath(dir, free ? name : node.class.folder_name(node.title, taken)));
+    if (dir === dirname(node.path)) taken.delete(current.toLowerCase());
+    if (name !== undefined) checkName(name, taken);
+    const kept = taken.has(current.toLowerCase())
+      ? node.class.folder_name(node.title, taken)
+      : current;
+    this.#relocate(node, joinPath(dir, name ?? kept));
   }
 
   /** Gives a node the folder name of its title. */
@@ -901,4 +905,9 @@ function mentions(text: string, folder: string): boolean {
 /** `lilith-2` is `lilith` with a number. */
 function isNumbered(name: string, base: string): boolean {
   return name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1));
+}
+
+function checkName(name: string, taken: ReadonlySet<string>): void {
+  if (name === "" || /[/\\]/.test(name) || isReservedName(name) || taken.has(name.toLowerCase()))
+    throw new MoodError(`“${name}” cannot be the folder of a node here.`);
 }

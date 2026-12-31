@@ -107,7 +107,10 @@ export type NewAttributes<C extends NodeClass> = Omit<z.input<C["schema"]>, Mana
 export interface Placement {
   /** Folder that only groups nodes, under the parent: `participants`. */
   folder?: string;
-  /** Name of the folder of a new node. By default, its class makes it from the title. */
+  /**
+   * Name of the folder of the node. By default, its class makes it from the title of a new node,
+   * and one that moves keeps its own.
+   */
   name?: string;
 }
 

@@ -48,17 +48,39 @@ export function labelOf(type: NodeClass): string {
 }
 
 export function pluralOf(type: NodeClass): string {
-  const label = labelOf(type);
-  return (
-    ownStyle(type)?.plural ?? (/[^aeiou]y$/.test(label) ? `${label.slice(0, -1)}ies` : `${label}s`)
-  );
+  return ownStyle(type)?.plural ?? plural(labelOf(type));
 }
+
+const plural = (label: string): string =>
+  /[^aeiou]y$/.test(label) ? `${label.slice(0, -1)}ies` : `${label}s`;
 
 const ownStyle = (type: NodeClass) => (Object.hasOwn(type, "style") ? type.style : undefined);
 
 /** Name of what a node is: the `type` of its file when its class is not installed. */
 export function kindOf(node: Node): string {
   return node.type === node.class.type ? labelOf(node.class) : humanize(node.type);
+}
+
+/** Nodes of the same class. */
+export interface Family {
+  /** The `type` of their files. */
+  type: string;
+  /** Their name: “Articles”. */
+  title: string;
+  nodes: Node[];
+}
+
+/** Puts nodes with those of the same class, in the order in which the classes appear. */
+export function familiesOf(nodes: Iterable<Node>): Family[] {
+  const families = new Map<string, Family>();
+  for (const node of nodes) {
+    const { type } = node;
+    const title = type === node.class.type ? pluralOf(node.class) : plural(kindOf(node));
+    const family = families.get(type);
+    if (family) family.nodes.push(node);
+    else families.set(type, { type, title, nodes: [node] });
+  }
+  return [...families.values()];
 }
 
 /** What a node contains, by class: `2 categories, 1 knowledge item`. */
